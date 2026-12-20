@@ -15,15 +15,19 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: espressif/idf-rust:esp32_latest
+      options: --user root
     steps:
       - uses: actions/checkout@v4
 
       - name: Check toolchain & build firmware
         run: |
+          git config --global --add safe.directory '*'
           if [ -f "$HOME/export-esp.sh" ]; then
             . "$HOME/export-esp.sh"
           elif [ -f "/root/export-esp.sh" ]; then
             . "/root/export-esp.sh"
+          elif [ -f "/opt/esp/export-esp.sh" ]; then
+            . "/opt/esp/export-esp.sh"
           fi
           rustup toolchain list
           which rustc cargo
