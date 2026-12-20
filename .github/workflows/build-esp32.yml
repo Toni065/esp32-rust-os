@@ -9,6 +9,8 @@ env:
   MCU: esp32
   IDF_TARGET: esp32
   ESP_IDF_VERSION: v5.2.2
+  RUSTUP_HOME: /home/esp/.rustup
+  CARGO_HOME: /home/esp/.cargo
 
 jobs:
   build:
@@ -22,12 +24,8 @@ jobs:
       - name: Check toolchain & build firmware
         run: |
           git config --global --add safe.directory '*'
-          if [ -f "$HOME/export-esp.sh" ]; then
-            . "$HOME/export-esp.sh"
-          elif [ -f "/root/export-esp.sh" ]; then
-            . "/root/export-esp.sh"
-          elif [ -f "/opt/esp/export-esp.sh" ]; then
-            . "/opt/esp/export-esp.sh"
+          if [ -f "/home/esp/export-esp.sh" ]; then
+            . "/home/esp/export-esp.sh"
           fi
           rustup toolchain list
           which rustc cargo
@@ -42,6 +40,9 @@ jobs:
 
       - name: Install espflash & export merged .bin
         run: |
+          if [ -f "/home/esp/export-esp.sh" ]; then
+            . "/home/esp/export-esp.sh"
+          fi
           HOST_TRIPLE=$(rustc -vV | sed -n 's/host: //p')
           (
             cd /tmp
