@@ -11,6 +11,7 @@ env:
   ESP_IDF_VERSION: v5.2.2
   RUSTUP_HOME: /home/esp/.rustup
   CARGO_HOME: /home/esp/.cargo
+  RUST_BACKTRACE: "1"
 
 jobs:
   build:
@@ -21,14 +22,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache IDF & Cargo build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.embuild
+            target
+          key: esp32-idf-rust-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'sdkconfig.defaults') }}
+
       - name: Check toolchain & build firmware
         run: |
           git config --global --add safe.directory '*'
           if [ -f "/home/esp/export-esp.sh" ]; then
             . "/home/esp/export-esp.sh"
           fi
-          rustup toolchain list
-          which rustc cargo
+          env | grep -E 'IDF|ESP|RUST|CARGO' || true
 
           CARGO_PATH=$(find . -maxdepth 4 -name Cargo.toml | head -n 1)
           test -n "$CARGO_PATH" || (echo "Cargo.toml tidak ditemukan" && exit 1)
@@ -36,6 +44,7 @@ jobs:
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
           cd "$PROJ_DIR"
 
+          cargo +esp build --release --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort -- -v || \
           cargo +esp build --release --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
 
       - name: Install espflash & export merged .bin
