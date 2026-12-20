@@ -13,7 +13,7 @@ log = "0.4"
 heapless = "0.8"
 
 [build-dependencies]
- embuild = "0.32"
+embuild = { version = "0.33", features = ["espidf"] }
 
 [profile.release]
 opt-level = "z"
