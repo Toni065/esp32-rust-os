@@ -21,60 +21,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libudev-dev libclang-dev llvm-dev curl python3 python3-pip git cmake ninja-build flex bison gperf libssl-dev libffi-dev
 
-      - name: Install Rust & esp-rs tools
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-          export PATH="$HOME/.cargo/bin:$PATH"
-          HOST_TRIPLE=$(rustc -vV | sed -n 's/host: //p')
-          (
-            cd /tmp
-            CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espup --locked --target "$HOST_TRIPLE"
-            CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espflash --locked --target "$HOST_TRIPLE"
-          )
-
-      - name: Install Xtensa ESP toolchain
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          espup install --targets esp32 --log-level debug
-          ls -la "$HOME/export-esp.sh"
-          rustup toolchain list
-          ls -la "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/esp/lib/rustlib/" || true
-
-      - name: Locate Cargo.toml & Build firmware
-        env:
-          CARGO_BUILD_TARGET: xtensa-esp32-espidf
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          if [ -f "$HOME/export-esp.sh" ]; then
-            # shellcheck disable=SC1091
-            . "$HOME/export-esp.sh"
-          fi
-          rustup toolchain list
-
-          CARGO_PATH=$(find . -maxdepth 4 -name Cargo.toml | head -n 1)
-          test -n "$CARGO_PATH" || (echo "Cargo.toml tidak ditemukan" && exit 1)
-          PROJ_DIR=$(cd "$(dirname "$CARGO_PATH")" && pwd)
-          echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
-          echo "Building in $PROJ_DIR"
-          cd "$PROJ_DIR"
-          cargo +esp build --release --target xtensa-esp32-espidf
-
-      - name: Export merged .bin
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          if [ -f "$HOME/export-esp.sh" ]; then
-            # shellcheck disable=SC1091
-            . "$HOME/export-esp.sh"
-          fi
-          ELF_NAME=$(python3 -c 'import tomllib, os; d=tomllib.load(open(os.path.join(os.environ["PROJ_DIR"], "Cargo.toml"), "rb")); print(d["package"]["name"].replace("-", "_"))')
-          ELF_PATH="${PROJ_DIR}/target/xtensa-esp32-espidf/release/${ELF_NAME}"
-          OUT_BIN="${GITHUB_WORKSPACE}/esp32_rustos_full.bin"
-          espflash save-image --chip esp32 --merge --release "$ELF_PATH" "$OUT_BIN" || \
-          espflash save-image --chip esp32 --merge "$ELF_PATH" "$OUT_BIN"
-
-      - name: Upload .bin artifact
-        uses: actions/upload-artifact@v4
+      - name: Install Xtensa toolchain
+        uses: esp-rs/xtensa-toolchain@v1.5
         with:
-          name: esp32-rustos-mvp-bin
-          path: esp32_rustos_full.bin
+          ldproxy: true
+          github-token: ${{ github.token }}
+
+      - name: Install espflash & build firmware
+        run: |
+          if [ -f "$HOME/export-esp.sh" ]; then
+            . "$HOME/export-esp.sh"
+          fi
+          rustup toolchain list
+          cargo install espflash --locked
+          cargo +esp build --release --target xtensa-esp32-espidf
