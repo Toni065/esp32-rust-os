@@ -9,6 +9,8 @@ env:
   MCU: esp32
   IDF_TARGET: esp32
   ESP_IDF_VERSION: v5.2.2
+  ESP_IDF_GLOB_PARTITION_BASE: ${{ github.workspace }}
+  ESP_IDF_GLOB_PARTITION_CSV: partitions.csv
   RUSTUP_HOME: /home/esp/.rustup
   CARGO_HOME: /home/esp/.cargo
   RUST_BACKTRACE: "1"
@@ -28,7 +30,7 @@ jobs:
           path: |
             ~/.embuild
             target
-          key: esp32-idf-rust-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'sdkconfig.defaults') }}
+          key: esp32-idf-rust-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs', 'sdkconfig.defaults', 'partitions.csv') }}
 
       - name: Check toolchain & build firmware
         run: |
