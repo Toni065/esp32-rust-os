@@ -33,12 +33,21 @@ jobs:
             CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espflash --locked --target "$HOST_TRIPLE"
           )
           espup install --targets esp32
-          cat "$HOME/export-esp.sh" >> $GITHUB_ENV
+          ls -la "$HOME/export-esp.sh"
+          rustup toolchain list
 
       - name: Locate Cargo.toml & Build firmware
         env:
           CARGO_BUILD_TARGET: xtensa-esp32-espidf
         run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if [ -f "$HOME/export-esp.sh" ]; then
+            # shellcheck disable=SC1091
+            . "$HOME/export-esp.sh"
+          fi
+          rustup toolchain list
+          ls -la "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/esp/lib/rustlib/" || true
+
           CARGO_PATH=$(find . -maxdepth 4 -name Cargo.toml | head -n 1)
           test -n "$CARGO_PATH" || (echo "Cargo.toml tidak ditemukan" && exit 1)
           PROJ_DIR=$(cd "$(dirname "$CARGO_PATH")" && pwd)
@@ -49,6 +58,11 @@ jobs:
 
       - name: Export merged .bin
         run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if [ -f "$HOME/export-esp.sh" ]; then
+            # shellcheck disable=SC1091
+            . "$HOME/export-esp.sh"
+          fi
           ELF_NAME=$(python3 -c 'import tomllib, os; d=tomllib.load(open(os.path.join(os.environ["PROJ_DIR"], "Cargo.toml"), "rb")); print(d["package"]["name"].replace("-", "_"))')
           ELF_PATH="${PROJ_DIR}/target/xtensa-esp32-espidf/release/${ELF_NAME}"
           OUT_BIN="${GITHUB_WORKSPACE}/esp32_rustos_full.bin"
