@@ -1,0 +1,48 @@
+name: Build ESP32 Rust-OS MVP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libudev-dev libclang-dev llvm-dev curl python3 python3-pip
+
+      - name: Install Rust & esp-rs toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          cargo install espup --locked
+          cargo install espflash --locked
+          espup install --targets esp32
+          cat "$HOME/export-esp.sh" >> $GITHUB_ENV
+
+      - name: Locate Cargo.toml & Build firmware
+        run: |
+          CARGO_PATH=$(find . -maxdepth 4 -name Cargo.toml | head -n 1)
+          test -n "$CARGO_PATH" || (echo "Cargo.toml tidak ditemukan" && exit 1)
+          PROJ_DIR=$(dirname "$CARGO_PATH")
+          echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
+          echo "Building in $PROJ_DIR"
+          cargo +esp build --release --manifest-path "$CARGO_PATH"
+
+      - name: Export merged .bin
+        run: |
+          ELF_NAME=$(python3 -c 'import tomllib; d=tomllib.load(open("${{ env.PROJ_DIR }}/Cargo.toml","rb")); print(d["package"]["name"].replace("-","_"))')
+          ELF_PATH="${{ env.PROJ_DIR }}/target/xtensa-esp32-espidf/release/${ELF_NAME}"
+          espflash save-image --chip esp32 --merge --release "$ELF_PATH" esp32_rustos_full.bin || \
+          espflash save-image --chip esp32 --merge "$ELF_PATH" esp32_rustos_full.bin
+
+      - name: Upload .bin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-rustos-mvp-bin
+          path: esp32_rustos_full.bin
