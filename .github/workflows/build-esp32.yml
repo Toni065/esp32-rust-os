@@ -36,7 +36,7 @@ jobs:
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
           cd "$PROJ_DIR"
 
-          cargo +esp build --release --target xtensa-esp32-espidf
+          cargo +esp build --release --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
 
       - name: Install espflash & export merged .bin
         run: |
