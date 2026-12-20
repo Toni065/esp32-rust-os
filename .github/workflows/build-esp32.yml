@@ -6,7 +6,6 @@ on:
     branches: [ main ]
 
 env:
-  CARGO_BUILD_TARGET: xtensa-esp32-espidf
   MCU: esp32
   IDF_TARGET: esp32
   ESP_IDF_VERSION: v5.2.2
@@ -26,12 +25,19 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-          cargo install espup --locked
-          cargo install espflash --locked
+          export PATH="$HOME/.cargo/bin:$PATH"
+          HOST_TRIPLE=$(rustc -vV | sed -n 's/host: //p')
+          (
+            cd /tmp
+            CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espup --locked --target "$HOST_TRIPLE"
+            CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espflash --locked --target "$HOST_TRIPLE"
+          )
           espup install --targets esp32
           cat "$HOME/export-esp.sh" >> $GITHUB_ENV
 
       - name: Locate Cargo.toml & Build firmware
+        env:
+          CARGO_BUILD_TARGET: xtensa-esp32-espidf
         run: |
           CARGO_PATH=$(find . -maxdepth 4 -name Cargo.toml | head -n 1)
           test -n "$CARGO_PATH" || (echo "Cargo.toml tidak ditemukan" && exit 1)
