@@ -71,6 +71,11 @@ jobs:
           flash_files = manifest.get("flash_files", {})
           if not flash_files:
               raise SystemExit("ESP-IDF flash manifest contains no flash files")
+          normalized_offsets = {int(offset, 0) for offset in flash_files}
+          if 0x20000 not in normalized_offsets:
+              raise SystemExit(f"No app image at ota_0 offset 0x20000: {flash_files}")
+          if 0x8000 not in normalized_offsets or 0x1000 not in normalized_offsets:
+              raise SystemExit(f"Bootloader/partition-table offsets missing: {flash_files}")
 
           command = [
               sys.executable,
@@ -97,13 +102,26 @@ jobs:
               command.extend((offset, str(image_path)))
 
           subprocess.run(command, check=True)
-          if not output_path.is_file() or output_path.stat().st_size == 0:
-              raise SystemExit(f"Firmware image was not created: {output_path}")
+          if not output_path.is_file() or output_path.stat().st_size <= 0x20000:
+              raise SystemExit(f"Firmware image was not created or is too short: {output_path}")
+          with output_path.open("rb") as image:
+              image.seek(0x20000)
+              if image.read(1) != b"\xE9":
+                  raise SystemExit("No ESP image magic 0xE9 at app offset 0x20000")
+          import hashlib
+          digest = hashlib.sha256(output_path.read_bytes()).hexdigest()
+          checksum_path = output_path.with_suffix(output_path.suffix + ".sha256")
+          checksum_path.write_text(f"{digest}  {output_path.name}\n")
           print(f"Created {output_path} ({output_path.stat().st_size} bytes)")
+          print(f"SHA256 {digest}")
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### ESP32 merged image\n\n- File: `{output_path.name}`\n- Size: {output_path.stat().st_size} bytes\n- SHA256: `{digest}`\n- App image magic: `0xE9` at flash offset `0x20000`\n")
           PY
 
       - name: Upload .bin artifact
         uses: actions/upload-artifact@v4
         with:
           name: esp32-rustos-mvp-bin
-          path: esp32_rustos_full.bin
+          path: |
+            esp32_rustos_full.bin
+            esp32_rustos_full.bin.sha256
