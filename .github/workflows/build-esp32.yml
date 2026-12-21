@@ -58,10 +58,6 @@ jobs:
           test -n "$BUILD_ROOT" || (echo "ESP-IDF build output directory not found" && exit 1)
           FLASH_MANIFEST="${BUILD_ROOT}/flasher_args.json"
           test -f "$FLASH_MANIFEST" || (echo "ESP-IDF flash manifest not found: $FLASH_MANIFEST" && exit 1)
-          cmake --build "$BUILD_ROOT" --target blank_ota_data
-          if grep -q 'phy_.*init_data.bin' "$FLASH_MANIFEST"; then
-            cmake --build "$BUILD_ROOT" --target phy_init_data
-          fi
           python3 -m pip install --break-system-packages --disable-pip-version-check --quiet esptool==4.7.0
           python3 - "$FLASH_MANIFEST" "$OUT_BIN" <<'PY'
           import json
@@ -94,6 +90,9 @@ jobs:
           ):
               image_path = manifest_path.parent / relative_path
               if not image_path.is_file():
+                  if image_path.name == "ota_data_initial.bin":
+                      print("Leaving OTA data erased; the bootloader selects ota_0")
+                      continue
                   raise SystemExit(f"ESP-IDF flash image is missing: {image_path}")
               command.extend((offset, str(image_path)))
 
