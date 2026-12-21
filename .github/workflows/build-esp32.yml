@@ -57,7 +57,7 @@ jobs:
             cd /tmp
             CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espflash --version 4.1.0 --locked --target "$HOST_TRIPLE" --force
           )
-          ELF_NAME=$(python3 -c 'import tomllib, os; d=tomllib.load(open(os.path.join(os.environ["PROJ_DIR"], "Cargo.toml"), "rb")); print(d["package"]["name"].replace("-", "_"))')
+          ELF_NAME=$(python3 -c 'import tomllib, os; d=tomllib.load(open(os.path.join(os.environ["PROJ_DIR"], "Cargo.toml"), "rb")); print(d["package"]["name"])')
           ELF_PATH="${PROJ_DIR}/target/xtensa-esp32-espidf/release/${ELF_NAME}"
           OUT_BIN="${GITHUB_WORKSPACE}/esp32_rustos_full.bin"
           test -f "$ELF_PATH" || (echo "ELF firmware not found: $ELF_PATH" && exit 1)
