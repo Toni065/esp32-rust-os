@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
 
 env:
   MCU: esp32
@@ -44,8 +46,7 @@ jobs:
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
           cd "$PROJ_DIR"
 
-          cargo +esp build --release --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort -- -v || \
-          cargo +esp build --release --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
+          cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
 
       - name: Export merged ESP32 firmware image
         run: |
@@ -55,27 +56,51 @@ jobs:
           OUT_BIN="${GITHUB_WORKSPACE}/esp32_rustos_full.bin"
           BUILD_ROOT=$(find "$PROJ_DIR/target" -type d -path '*/out/build' | head -n 1)
           test -n "$BUILD_ROOT" || (echo "ESP-IDF build output directory not found" && exit 1)
-          BOOTLOADER_BIN=$(find "$BUILD_ROOT" -type f -path '*/bootloader/bootloader.bin' | head -n 1)
-          PARTITION_BIN=$(find "$BUILD_ROOT" -type f -path '*/partition_table/partition-table.bin' | head -n 1)
-          APP_BIN=$(find "$BUILD_ROOT" -maxdepth 1 -type f -name '*.bin' | head -n 1)
-          test -n "$BOOTLOADER_BIN" || (echo "Bootloader image not found" && exit 1)
-          test -n "$PARTITION_BIN" || (echo "Partition table image not found" && exit 1)
-          test -n "$APP_BIN" || (echo "Application image not found" && exit 1)
+          FLASH_MANIFEST="${BUILD_ROOT}/flasher_args.json"
+          test -f "$FLASH_MANIFEST" || (echo "ESP-IDF flash manifest not found: $FLASH_MANIFEST" && exit 1)
           python3 -m pip install --break-system-packages --disable-pip-version-check --quiet esptool==4.7.0
-          if command -v esptool.py >/dev/null 2>&1; then
-            ESPTOOL=esptool.py
-          elif python3 -m esptool version >/dev/null 2>&1; then
-            ESPTOOL="python3 -m esptool"
-          else
-            echo "esptool not found"
-            exit 1
-          fi
-          $ESPTOOL --chip esp32 merge_bin --format raw \
-            --flash_mode dio --flash_freq 40m --flash_size 4MB \
-            -o "$OUT_BIN" \
-            0x1000 "$BOOTLOADER_BIN" \
-            0x8000 "$PARTITION_BIN" \
-            0x10000 "$APP_BIN"
+          python3 - "$FLASH_MANIFEST" "$OUT_BIN" <<'PY'
+          import json
+          import pathlib
+          import subprocess
+          import sys
+
+          manifest_path = pathlib.Path(sys.argv[1])
+          output_path = pathlib.Path(sys.argv[2])
+          manifest = json.loads(manifest_path.read_text())
+          flash_files = manifest.get("flash_files", {})
+          if not flash_files:
+              raise SystemExit("ESP-IDF flash manifest contains no flash files")
+
+          command = [
+              sys.executable,
+              "-m",
+              "esptool",
+              "--chip",
+              manifest["extra_esptool_args"]["chip"],
+              "merge_bin",
+              "--format",
+              "raw",
+              *manifest["write_flash_args"],
+              "-o",
+              str(output_path),
+          ]
+          for offset, relative_path in sorted(
+              flash_files.items(), key=lambda item: int(item[0], 0)
+          ):
+              image_path = manifest_path.parent / relative_path
+              if not image_path.is_file():
+                  if image_path.name == "ota_data_initial.bin":
+                      print("Leaving OTA data erased; the bootloader selects ota_0")
+                      continue
+                  raise SystemExit(f"ESP-IDF flash image is missing: {image_path}")
+              command.extend((offset, str(image_path)))
+
+          subprocess.run(command, check=True)
+          if not output_path.is_file() or output_path.stat().st_size == 0:
+              raise SystemExit(f"Firmware image was not created: {output_path}")
+          print(f"Created {output_path} ({output_path.stat().st_size} bytes)")
+          PY
 
       - name: Upload .bin artifact
         uses: actions/upload-artifact@v4

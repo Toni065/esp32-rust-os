@@ -25,13 +25,14 @@ Verifikasi `rustc --version`, `xtensa-esp32-elf-gcc --version`, dan `echo $IDF_T
 
 ## Build
 
-Dari direktori proyek:
+Dari direktori proyek setelah menyiapkan toolchain Xtensa dan ESP-IDF 5.2.2:
 
 ```sh
-cargo build --release
+cargo +esp build --release --locked \
+  --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
 ```
 
-Build harus dilakukan pada host yang sudah menyiapkan ESP-IDF/toolchain. Di sesi pembuatan ini build dicoba, tetapi tidak berhasil diverifikasi: sandbox hanya menyediakan Rust 1.85.1 (sebagian dependency resolusi terbaru mensyaratkan Rust 1.88) dan tidak ada `espup`/ESP-IDF. Pakai stable Rust terkini dan jalankan build lokal; jangan flash sebelum build selesai tanpa error.
+GitHub Actions menjalankan build tersebut di image `espressif/idf-rust:esp32_latest`, lalu menggabungkan file flash sesuai manifest ESP-IDF. Artifact `esp32_rustos_full.bin` tersedia dengan nama `esp32-rustos-mvp-bin` setelah workflow berhasil.
 
 ## Flash
 
