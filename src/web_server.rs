@@ -1,5 +1,5 @@
 use esp_idf_svc::http::server::{Configuration, EspHttpServer};
-use std::io::Write;
+use esp_idf_svc::io::Write;
 
 pub type RunningServer = EspHttpServer<'static>;
 

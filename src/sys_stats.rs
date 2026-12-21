@@ -1,20 +1,24 @@
-use core::sync::atomic::{AtomicI64, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
-static START_US: AtomicI64 = AtomicI64::new(0);
+static START_US: AtomicU32 = AtomicU32::new(0);
 
 pub fn mark_started() {
-    START_US.store(unsafe { esp_idf_sys::esp_timer_get_time() }, Ordering::Relaxed);
+    START_US.store(unsafe { esp_idf_sys::esp_timer_get_time() } as u32, Ordering::Relaxed);
 }
 
 pub fn json() -> String {
     let now = unsafe { esp_idf_sys::esp_timer_get_time() };
     let start = START_US.load(Ordering::Relaxed);
-    let uptime = if start > 0 { ((now - start).max(0) / 1_000_000) as u64 } else { 0 };
+    let elapsed_us = if start != 0 {
+        (now as u32).wrapping_sub(start)
+    } else {
+        0
+    };
+    let uptime = (elapsed_us / 1_000_000) as u64;
     let free = unsafe { esp_idf_sys::esp_get_free_heap_size() };
     let minimum = unsafe { esp_idf_sys::esp_get_minimum_free_heap_size() };
-    let chip = unsafe { esp_idf_sys::esp_chip_info() };
-    let core_count = chip.cores;
-    let revision = chip.revision;
+    let core_count = esp_idf_hal::cpu::CORES;
+    let revision = 0;
     let seconds = uptime % 60;
     let minutes = (uptime / 60) % 60;
     let hours = uptime / 3600;
