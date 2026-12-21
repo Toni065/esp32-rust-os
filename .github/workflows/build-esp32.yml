@@ -55,7 +55,7 @@ jobs:
           HOST_TRIPLE=$(rustc -vV | sed -n 's/host: //p')
           (
             cd /tmp
-            CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espflash --locked --target "$HOST_TRIPLE"
+            CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espflash --version 4.1.0 --locked --target "$HOST_TRIPLE"
           )
           ELF_NAME=$(python3 -c 'import tomllib, os; d=tomllib.load(open(os.path.join(os.environ["PROJ_DIR"], "Cargo.toml"), "rb")); print(d["package"]["name"].replace("-", "_"))')
           ELF_PATH="${PROJ_DIR}/target/xtensa-esp32-espidf/release/${ELF_NAME}"

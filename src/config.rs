@@ -3,7 +3,7 @@
 pub const AP_SSID: &str = "ESP32-RustOS";
 pub const AP_PASSWORD: &str = "";
 pub const AP_CHANNEL: u8 = 1;
-pub const AP_MAX_CONNECTIONS: u8 = 4;
+pub const AP_MAX_CONNECTIONS: u16 = 4;
 pub const HOSTNAME: &str = "rustos";
 pub const HTTP_PORT: u16 = 80;
 
