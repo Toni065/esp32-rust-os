@@ -61,8 +61,15 @@ jobs:
           test -n "$BOOTLOADER_BIN" || (echo "Bootloader image not found" && exit 1)
           test -n "$PARTITION_BIN" || (echo "Partition table image not found" && exit 1)
           test -n "$APP_BIN" || (echo "Application image not found" && exit 1)
-          command -v esptool.py >/dev/null 2>&1 || (echo "esptool.py not found" && exit 1)
-          esptool.py --chip esp32 merge_bin --format raw \
+          if command -v esptool.py >/dev/null 2>&1; then
+            ESPTOOL=esptool.py
+          elif python3 -m esptool version >/dev/null 2>&1; then
+            ESPTOOL="python3 -m esptool"
+          else
+            echo "esptool not found"
+            exit 1
+          fi
+          $ESPTOOL --chip esp32 merge_bin --format raw \
             --flash_mode dio --flash_freq 40m --flash_size 4MB \
             -o "$OUT_BIN" \
             0x1000 "$BOOTLOADER_BIN" \
