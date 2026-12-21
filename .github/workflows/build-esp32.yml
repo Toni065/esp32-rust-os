@@ -61,7 +61,7 @@ jobs:
           test -n "$BOOTLOADER_BIN" || (echo "Bootloader image not found" && exit 1)
           test -n "$PARTITION_BIN" || (echo "Partition table image not found" && exit 1)
           test -n "$APP_BIN" || (echo "Application image not found" && exit 1)
-          python3 -m pip install --disable-pip-version-check --quiet esptool==4.7.0
+          python3 -m pip install --break-system-packages --disable-pip-version-check --quiet esptool==4.7.0
           if command -v esptool.py >/dev/null 2>&1; then
             ESPTOOL=esptool.py
           elif python3 -m esptool version >/dev/null 2>&1; then
