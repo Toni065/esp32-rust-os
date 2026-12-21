@@ -47,23 +47,27 @@ jobs:
           cargo +esp build --release --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort -- -v || \
           cargo +esp build --release --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
 
-      - name: Install espflash & export merged .bin
+      - name: Export merged ESP32 firmware image
         run: |
           if [ -f "/home/esp/export-esp.sh" ]; then
             . "/home/esp/export-esp.sh"
           fi
-          HOST_TRIPLE=$(rustc -vV | sed -n 's/host: //p')
-          (
-            cd /tmp
-            CARGO_BUILD_TARGET="$HOST_TRIPLE" cargo install espflash --version 4.1.0 --locked --target "$HOST_TRIPLE" --force
-          )
-          ELF_NAME=$(python3 -c 'import tomllib, os; d=tomllib.load(open(os.path.join(os.environ["PROJ_DIR"], "Cargo.toml"), "rb")); print(d["package"]["name"])')
-          ELF_PATH="${PROJ_DIR}/target/xtensa-esp32-espidf/release/${ELF_NAME}"
           OUT_BIN="${GITHUB_WORKSPACE}/esp32_rustos_full.bin"
-          test -f "$ELF_PATH" || (echo "ELF firmware not found: $ELF_PATH" && exit 1)
-          command -v espflash >/dev/null 2>&1 || (echo "espflash was not installed" && exit 1)
-          espflash --version
-          espflash save-image --chip esp32 --merge "$ELF_PATH" "$OUT_BIN"
+          BUILD_ROOT=$(find "$PROJ_DIR/target" -type d -path '*/out/build' | head -n 1)
+          test -n "$BUILD_ROOT" || (echo "ESP-IDF build output directory not found" && exit 1)
+          BOOTLOADER_BIN=$(find "$BUILD_ROOT" -type f -path '*/bootloader/bootloader.bin' | head -n 1)
+          PARTITION_BIN=$(find "$BUILD_ROOT" -type f -path '*/partition_table/partition-table.bin' | head -n 1)
+          APP_BIN=$(find "$BUILD_ROOT" -maxdepth 1 -type f -name '*.bin' | head -n 1)
+          test -n "$BOOTLOADER_BIN" || (echo "Bootloader image not found" && exit 1)
+          test -n "$PARTITION_BIN" || (echo "Partition table image not found" && exit 1)
+          test -n "$APP_BIN" || (echo "Application image not found" && exit 1)
+          command -v esptool.py >/dev/null 2>&1 || (echo "esptool.py not found" && exit 1)
+          esptool.py --chip esp32 merge_bin --format raw \
+            --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            -o "$OUT_BIN" \
+            0x1000 "$BOOTLOADER_BIN" \
+            0x8000 "$PARTITION_BIN" \
+            0x10000 "$APP_BIN"
 
       - name: Upload .bin artifact
         uses: actions/upload-artifact@v4
