@@ -5,6 +5,7 @@ pub type RunningServer = EspHttpServer<'static>;
 
 pub fn start() -> Result<RunningServer, String> {
     let mut server = EspHttpServer::new(&Configuration {
+        http_port: crate::config::HTTP_PORT,
         stack_size: 8192,
         max_uri_handlers: 6,
         ..Default::default()

@@ -1,25 +1,5 @@
-[package]
-name = "rust-os-mvp"
-version = "0.1.0"
-edition = "2021"
-build = "build.rs"
+[build]
+target = "xtensa-esp32-espidf"
 
-[dependencies]
-esp-idf-svc = { version = "0.50.1", features = ["experimental"] }
-# We define app_main explicitly in src/main.rs so the ESP-IDF entrypoint is unambiguous.
-esp-idf-sys = { version = "0.36.0" }
-esp-idf-hal = "0.45.0"
-embedded-svc = "0.28.1"
-log = "0.4"
-heapless = "0.8"
-
-[build-dependencies]
-embuild = { version = "0.33", features = ["espidf"] }
-
-[profile.release]
-opt-level = "z"
-lto = true
-codegen-units = 1
-debug = 0
-strip = false
-panic = "abort"
+[unstable]
+build-std = ["std", "panic_abort"]
