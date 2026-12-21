@@ -1,4 +1,4 @@
-use esp_idf_svc::{http::{server::{Configuration, EspHttpServer}, Method}, io::{Read, Write}};
+use esp_idf_svc::{http::{server::{Configuration, EspHttpServer}, Method}, io::Write};
 use std::{thread, time::Duration};
 
 pub type RunningServer = EspHttpServer<'static>;

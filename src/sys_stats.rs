@@ -18,7 +18,7 @@ pub fn connected_clients() -> u32 {
     unsafe {
         let mut list: esp_idf_sys::wifi_sta_list_t = core::mem::zeroed();
         if esp_idf_sys::esp_wifi_ap_get_sta_list(&mut list) == esp_idf_sys::ESP_OK {
-            u32::from(list.num)
+            u32::try_from(list.num).unwrap_or(0)
         } else { 0 }
     }
 }
