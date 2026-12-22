@@ -37,11 +37,6 @@ pub extern "C" fn app_main() {
 
 fn raw_boot_banner() {
     rom_banner(b"[Rust-OS] app_main entered\r\n\0");
-    rom_banner(b"[1/5] NVS\r\n\0");
-    rom_banner(b"[2/5] EventLoop\r\n\0");
-    rom_banner(b"[3/5] Netif\r\n\0");
-    rom_banner(b"[4/5] Wi-Fi AP\r\n\0");
-    rom_banner(b"[5/5] HTTP Server\r\n\0");
     println!("========================================");
     println!("[Rust-OS] app_main entered");
     println!("[Rust-OS] {}", sys_stats::boot_diagnostics());
@@ -49,6 +44,7 @@ fn raw_boot_banner() {
 }
 
 fn panic_hook(info: &std::panic::PanicHookInfo<'_>) {
+    rom_banner(b"[PANIC] Rust panic before or during firmware startup\r\n\0");
     let location = info
         .location()
         .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
@@ -68,12 +64,16 @@ fn panic_hook(info: &std::panic::PanicHookInfo<'_>) {
 }
 
 fn firmware_main() -> ! {
+    rom_banner(b"[1/5] NVS\r\n\0");
     println!("[1/5] NVS");
     info!("[1/5] NVS");
+    rom_banner(b"[2/5] EventLoop\r\n\0");
     println!("[2/5] EventLoop");
     info!("[2/5] EventLoop");
+    rom_banner(b"[3/5] Netif\r\n\0");
     println!("[3/5] Netif");
     info!("[3/5] Netif");
+    rom_banner(b"[4/5] Wi-Fi AP\r\n\0");
     println!("[4/5] Wi-Fi AP");
     info!("[4/5] Starting Wi-Fi AP (driver retries internally)");
     let _wifi = match wifi::start_ap() {
@@ -94,6 +94,7 @@ fn firmware_main() -> ! {
         config::AP_IPV4
     );
 
+    rom_banner(b"[5/5] HTTP Server\r\n\0");
     println!("[5/5] HTTP Server");
     info!("[5/5] HTTP Server");
     let mut server = None;
