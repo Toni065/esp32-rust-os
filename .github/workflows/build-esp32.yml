@@ -94,8 +94,9 @@ jobs:
           fi
           APP_MAIN_ADDR=$(awk '$2 == "T" && $3 == "app_main" { print $1 }' rust-os-mvp.nm.txt)
           echo "ELF app_main=$APP_MAIN_ADDR; sole strong global symbol" | tee -a "$GITHUB_STEP_SUMMARY"
-          sha256sum "$ELF" | tee rust-os-mvp.elf.sha256
-          echo "ELF_SHA256=$(sha256sum "$ELF" | awk '{print $1}')" >> "$GITHUB_ENV"
+          ELF_SHA256=$(sha256sum "$ELF" | awk '{print $1}')
+          printf '%s  %s\n' "$ELF_SHA256" "target/xtensa-esp32-espidf/release/rust-os-mvp" > rust-os-mvp.elf.sha256
+          echo "ELF_SHA256=$ELF_SHA256" >> "$GITHUB_ENV"
 
       - name: Build flash image from the Rust ELF (not ESP-IDF's native stub app)
         shell: bash
