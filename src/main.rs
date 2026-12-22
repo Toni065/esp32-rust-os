@@ -24,23 +24,9 @@ pub extern "C" fn app_main() {
 }
 
 fn raw_boot_banner() {
-    let reset_reason = unsafe { esp_idf_sys::esp_reset_reason() };
-    let free_heap = unsafe { esp_idf_sys::esp_get_free_heap_size() };
-    let minimum_heap = unsafe { esp_idf_sys::esp_get_minimum_free_heap_size() };
-    let mut chip = core::mem::MaybeUninit::<esp_idf_sys::esp_chip_info_t>::zeroed();
-    let chip_result = unsafe { esp_idf_sys::esp_chip_info(chip.as_mut_ptr()) };
-    let chip_revision = if chip_result == esp_idf_sys::ESP_OK {
-        unsafe { chip.assume_init().revision }
-    } else {
-        0
-    };
-
     println!("========================================");
     println!("[Rust-OS] app_main entered");
-    println!(
-        "[Rust-OS] reset_reason={} chip_revision={} free_heap={} min_free_heap={}",
-        reset_reason as u32, chip_revision, free_heap, minimum_heap
-    );
+    println!("[Rust-OS] {}", sys_stats::boot_diagnostics());
     println!("========================================");
 }
 
