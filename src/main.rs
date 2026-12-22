@@ -10,11 +10,23 @@ use esp_idf_svc::log::EspLogger;
 use log::{error, info, LevelFilter};
 use std::{thread, time::Duration};
 
+extern "C" {
+    #[link_name = "esp_rom_printf"]
+    fn rom_printf(format: *const core::ffi::c_char);
+}
+
+fn rom_banner(message: &'static [u8]) {
+    unsafe {
+        rom_printf(message.as_ptr().cast());
+    }
+}
+
 /// Explicit ESP-IDF entry point. `esp-idf-sys`'s binstart shim is deliberately
 /// disabled: this symbol makes the firmware startup path explicit and auditable.
 #[no_mangle]
 pub extern "C" fn app_main() {
     esp_idf_sys::link_patches();
+    rom_banner(b"[1/5] link_patches\r\n\0");
     raw_boot_banner();
     std::panic::set_hook(Box::new(panic_hook));
     EspLogger::initialize_default();
@@ -24,6 +36,12 @@ pub extern "C" fn app_main() {
 }
 
 fn raw_boot_banner() {
+    rom_banner(b"[Rust-OS] app_main entered\r\n\0");
+    rom_banner(b"[1/5] NVS\r\n\0");
+    rom_banner(b"[2/5] EventLoop\r\n\0");
+    rom_banner(b"[3/5] Netif\r\n\0");
+    rom_banner(b"[4/5] Wi-Fi AP\r\n\0");
+    rom_banner(b"[5/5] HTTP Server\r\n\0");
     println!("========================================");
     println!("[Rust-OS] app_main entered");
     println!("[Rust-OS] {}", sys_stats::boot_diagnostics());
