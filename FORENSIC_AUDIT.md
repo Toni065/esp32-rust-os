@@ -96,9 +96,9 @@ Passed in GitHub Actions:
 - Run `51063325076` on commit `9e485c4a63c689876efa664411e8fb0b5b84b53c`: Xtensa release build, no-binstart feature gate, exactly one strong Rust `T app_main`, ELF-derived app image, merged flash image, and artifact upload all succeeded.
 - The Rust ELF's `app_main` was `0x400d6878`; the native helper separately contained `T app_main` at `0x400e292c`. The workflow records the latter for comparison but never uses its app payload.
 - `rust-os-mvp-app.bin` was 1,048,448 bytes, began with image magic `0xE9`, and contained the ROM `app_main` marker. CI compared those app bytes with the merged image at `0x20000`; it also checked bootloader magic at `0x1000` and asserted `ota_0` at `0x20000` within the CSV partition size.
-- The new binary-table parser was exercised against the downloaded merged image and matched all seven entries in `partitions.csv`. CI run against the updated PR commit will additionally validate the generated ESP-IDF table file and exact merged bytes at `0x8000`.
+- Run `51064409475` on commit `570a232a15a650f329a1ad47e3b80f5fda7c9ddd` succeeded, including the generated partition-table binary comparison against all seven `partitions.csv` entries and exact table-byte comparison at merged offset `0x8000`.
 - Downloaded artifact `esp32-rustos-mvp-bin` contains `dependency-features.txt`, `rust-os-mvp.nm.txt`, `native-libespidf-app-main.txt`, `rust-os-mvp-app.image-info.txt`, ELF section/symbol layout evidence, and merged/app/ELF checksum files. `sha256sum -c` passed for all three checksums after download.
-- Merged image SHA-256: `5eb08f6fae102c0892653ab20fd6e5ecbe5dfa53a6ec409890ec75466c8f9e76`.
+- Latest merged image SHA-256: `312aa6d1a3c7ef96d63df43104f5532562822abd008fd872a3e95fa2658cf9f6`; image length is 1,179,520 bytes. The artifact confirms Rust `T app_main` at `0x400d6878` and separately records native helper `T app_main` at `0x400e292c`.
 
 Hardware verification boundary:
 - The target board is not attached to this session. No claim is made that the image was flashed or that UART/AP/HTTP behavior was observed on physical hardware.
