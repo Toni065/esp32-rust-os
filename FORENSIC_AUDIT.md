@@ -13,15 +13,15 @@ Current `Cargo.toml` disables default features for `esp-idf-sys` and enables `st
 | Source call/type | Use | Target compatibility/evidence boundary |
 |---|---|---|
 | `esp_idf_sys::link_patches()` | ESP-IDF Rust patches | Public esp-idf-sys helper, retained; called after ROM-first marker. |
-| `esp_idf_sys::esp_reset_reason()` | Reset diagnostic | ESP-IDF system API, generated binding expected under IDF 5.2.2; exact local binding unavailable without toolchain build. |
+| `esp_idf_sys::esp_reset_reason()` | Reset diagnostic | ESP-IDF 5.2.2 Xtensa build succeeded with this binding in the ROM diagnostics path. |
 | `esp_idf_sys::esp_get_free_heap_size()` / `esp_get_minimum_free_heap_size()` | Boot/panic/live memory metrics | ESP-IDF heap APIs, u32 return. |
 | `esp_idf_sys::esp_timer_get_time()` | monotonic timestamp | ESP-IDF timer API returns signed 64-bit time; immediately converted to seconds then stored only in `AtomicU32`. |
-| `esp_idf_sys::wifi_sta_list_t` + `esp_wifi_ap_get_sta_list()` + `ESP_OK` | AP station count | ESP-IDF Wi-Fi AP station-list API. Error maps to zero rather than panicking. Target compile still required to validate bindgen's exact names/field layout. |
+| `esp_idf_sys::wifi_sta_list_t` + `esp_wifi_ap_get_sta_list()` + `ESP_OK` | AP station count | ESP-IDF Wi-Fi AP station-list API; exact bindings compiled in the Xtensa workflow. Error maps to zero rather than panicking. |
 | `esp_idf_sys::esp_restart()` | confirmed reboot endpoint | ESP-IDF restart API. |
 | Manual `esp_rom_printf` declaration | earliest UART diagnostic | Declared variadic C ABI with `c_int` result; only static NUL-terminated format strings are passed. CI verifies link resolution and retains ELF section/symbol layout evidence; device UART still requires hardware. |
 | `AtomicBool`, `AtomicU32` | uptime init/value | Both supported native 32-bit atomics on Xtensa LX6; no `AtomicI64` remains. `Wrapping` arithmetic handles counter wrap. |
 
-`esp_chip_info` is absent from the source and not used; chip revision is reported as unavailable/null. No fabricated binding or raw memory layout is introduced beyond `zeroed()` for the C station list returned by IDF. A real target compile is mandatory to close the bindgen uncertainty.
+`esp_chip_info` is absent from the source and not used; chip revision is reported as unavailable/null. No fabricated binding or raw memory layout is introduced beyond `zeroed()` for the C station list returned by IDF. The successful Xtensa workflow closes the target-binding compile check; hardware runtime behavior remains a separate gate.
 
 ## B. Entry point and image provenance
 
@@ -35,7 +35,8 @@ The new CI path now:
 2. requires exactly one globally defined strong `T app_main`, rejects `binstart`, and records the native helper's `app_main` separately for comparison;
 3. converts the Cargo ELF using ESP-IDF-compatible `esptool elf2image`;
 4. takes all non-app flash components from the one IDF flash manifest, but replaces its `0x20000` app with the image derived from the Cargo ELF;
-5. validates `0xE9` at bootloader offset `0x1000` and Rust app offset `0x20000`, confirms merged app bytes equal the derived app byte-for-byte, and records SHA-256 of merged image, app image, and ELF.
+5. validates `0xE9` at bootloader offset `0x1000` and Rust app offset `0x20000`, confirms merged app bytes equal the derived app byte-for-byte, and records SHA-256 of merged image, app image, and ELF;
+6. parses the generated partition-table binary, compares every partition name/offset/size against `partitions.csv`, and byte-compares the exact table image at merged offset `0x8000`.
 
 An ESP32 merged raw image normally has erased/pad bytes at address `0x0`; bootloader begins at `0x1000`. A requirement for `0xE9` at raw offset zero would reject a correct layout and is intentionally not used.
 
@@ -82,14 +83,23 @@ No unrelated UI redesign or dormant OTA/terminal implementation is added.
 - Hypothesis: six-level relative CSV path and blind manifest merge are safe. **Rejected**: path depends on target directory depth; manifest's app entry is not necessarily the Rust app. Raw merge has erased gap at zero, bootloader at `0x1000`, app at `0x20000`.
 - Fix: stage CSV with documented `ESP_IDF_GLOB_*`; merge all native manifest components except replace app; assert partition CSV offset and image magic/bytes.
 
+### Cycle 6 — partition-table byte provenance
+- Hypothesis: checking only the CSV app offset leaves open whether the generated table bytes actually flashed at `0x8000` describe the same layout. **Accepted as an evidence gap.**
+- Fix: parse each binary partition-table entry, compare all name/offset/size tuples with `partitions.csv`, then compare the exact ESP-IDF table bytes with the merged image at `0x8000`.
+
 ## E. Verification state and PR status
 
-Passed in this workspace:
-- YAML parsing, `bash -n` for workflow blocks, and AST parsing of embedded Python.
-- `cargo metadata --locked --no-deps`.
-- `git diff --check`.
-- Actual esptool 4.7.0 CLI option checks (`elf2image`, `merge_bin`) and synthetic merge test. Synthetic test confirmed bootloader at `0x1000`, Rust payload at `0x20000`, and preservation of another manifest component (PHY data).
+Passed locally:
+- `cargo fmt -- --check`, `cargo metadata --locked --no-deps`, `git diff --check`, workflow YAML parsing, and embedded Python AST parsing.
+
+Passed in GitHub Actions:
+- Run `51063325076` on commit `9e485c4a63c689876efa664411e8fb0b5b84b53c`: Xtensa release build, no-binstart feature gate, exactly one strong Rust `T app_main`, ELF-derived app image, merged flash image, and artifact upload all succeeded.
+- The Rust ELF's `app_main` was `0x400d6878`; the native helper separately contained `T app_main` at `0x400e292c`. The workflow records the latter for comparison but never uses its app payload.
+- `rust-os-mvp-app.bin` was 1,048,448 bytes, began with image magic `0xE9`, and contained the ROM `app_main` marker. CI compared those app bytes with the merged image at `0x20000`; it also checked bootloader magic at `0x1000` and asserted `ota_0` at `0x20000` within the CSV partition size.
+- The new binary-table parser was exercised against the downloaded merged image and matched all seven entries in `partitions.csv`. CI run against the updated PR commit will additionally validate the generated ESP-IDF table file and exact merged bytes at `0x8000`.
+- Downloaded artifact `esp32-rustos-mvp-bin` contains `dependency-features.txt`, `rust-os-mvp.nm.txt`, `native-libespidf-app-main.txt`, `rust-os-mvp-app.image-info.txt`, ELF section/symbol layout evidence, and merged/app/ELF checksum files. `sha256sum -c` passed for all three checksums after download.
+- Merged image SHA-256: `5eb08f6fae102c0892653ab20fd6e5ecbe5dfa53a6ec409890ec75466c8f9e76`.
 
 Hardware verification boundary:
 - The target board is not attached to this session. No claim is made that the image was flashed or that UART/AP/HTTP behavior was observed on physical hardware.
-- After CI succeeds, flash readback and the serial/AP/HTTP checks in the README remain required release acceptance steps.
+- Fresh erase/flash, UART at 115200 baud, AP broadcast, and `/`, `/api/stats`, `/api/health` checks in the README remain release acceptance steps.
