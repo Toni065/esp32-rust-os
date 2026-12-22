@@ -5,6 +5,7 @@ pub const AP_PASSWORD: &str = "";
 pub const AP_CHANNEL: u8 = 1;
 pub const AP_MAX_CONNECTIONS: u16 = 4;
 pub const HTTP_PORT: u16 = 80;
+pub const AP_IPV4: &str = "192.168.4.1";
 
 /// Configuration sanity check. An empty password intentionally creates an open setup AP.
 pub fn validate() -> Result<(), &'static str> {

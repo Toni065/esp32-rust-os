@@ -28,9 +28,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            ~/.embuild
+            .embuild
+            /home/esp/.cargo/registry
+            /home/esp/.cargo/git
             target
-          key: esp32-idf-rust-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'sdkconfig.defaults') }}
+          key: esp32-idf-rust-v5.2.2-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'sdkconfig.defaults', 'partitions.csv', '.cargo/config.toml') }}
+          restore-keys: |
+            esp32-idf-rust-v5.2.2-${{ runner.os }}-
 
       - name: Check toolchain & build firmware
         run: |
@@ -38,7 +42,11 @@ jobs:
           if [ -f "/home/esp/export-esp.sh" ]; then
             . "/home/esp/export-esp.sh"
           fi
-          env | grep -E 'IDF|ESP|RUST|CARGO' || true
+          unset CARGO_BUILD_TARGET
+          export ESP_IDF_VERSION=v5.2.2
+          export RUSTUP_HOME=/home/esp/.rustup
+          export CARGO_HOME=/home/esp/.cargo
+          env | grep -E 'IDF|ESP|RUST|CARGO' | sort
 
           CARGO_PATH=$(find . -maxdepth 4 -name Cargo.toml | head -n 1)
           test -n "$CARGO_PATH" || (echo "Cargo.toml tidak ditemukan" && exit 1)
@@ -46,7 +54,22 @@ jobs:
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
           cd "$PROJ_DIR"
 
+          echo "## Cargo feature graph" >> "$GITHUB_STEP_SUMMARY"
+          cargo +esp tree --locked -e features -i esp-idf-sys >> "$GITHUB_STEP_SUMMARY"
+          cargo +esp tree --locked -e features -i esp-idf-hal >> "$GITHUB_STEP_SUMMARY"
+          cargo +esp tree --locked -e features -i esp-idf-svc >> "$GITHUB_STEP_SUMMARY"
           cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
+
+          ELF="$PROJ_DIR/target/xtensa-esp32-espidf/release/rust-os-mvp"
+          test -f "$ELF" || (echo "Built ELF not found: $ELF" && exit 1)
+          NM="${XTENSA_ELF_PATH:+$XTENSA_ELF_PATH/bin/xtensa-esp32-elf-nm}"
+          if [ -z "$NM" ] || [ ! -x "$NM" ]; then
+            NM=$(command -v xtensa-esp32-elf-nm || true)
+          fi
+          test -n "$NM" || (echo "xtensa-esp32-elf-nm not found" && exit 1)
+          APP_MAIN_COUNT=$("$NM" "$ELF" | awk '$3 == "app_main"' | wc -l)
+          test "$APP_MAIN_COUNT" -eq 1 || (echo "Expected exactly one app_main symbol, found $APP_MAIN_COUNT" && "$NM" "$ELF" | grep app_main || true && exit 1)
+          echo "Verified exactly one app_main symbol in $ELF"
 
       - name: Export merged ESP32 firmware image
         run: |

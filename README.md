@@ -34,6 +34,15 @@ cargo +esp build --release --locked \
 
 GitHub Actions menjalankan build tersebut di image `espressif/idf-rust:esp32_latest`, lalu menggabungkan file flash sesuai manifest ESP-IDF. Artifact `esp32_rustos_full.bin` tersedia dengan nama `esp32-rustos-mvp-bin` setelah workflow berhasil.
 
+## Runtime endpoints
+
+- `GET http://192.168.4.1/` — dashboard embedded.
+- `GET http://192.168.4.1/api/stats` — telemetry JSON.
+- `GET http://192.168.4.1/api/health` — health JSON.
+- `POST http://192.168.4.1/api/reboot` dengan body persis `REBOOT` — memulai reboot 700 ms kemudian.
+
+AP bersifat terbuka secara default. Endpoint reboot **bukan autentikasi kuat**; siapa pun yang dapat menjangkau AP dapat mengirim permintaan reboot. Jangan menganggapnya sebagai kontroller produksi, jangan pasang perangkat pada jaringan tidak tepercaya, dan hanya gunakan untuk setup lokal.
+
 ## Flash
 
 Cara termudah (membangun dan flash app, termasuk tabel partisi/bootloader yang dikelola build ESP-IDF):
