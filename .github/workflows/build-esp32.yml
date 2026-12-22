@@ -152,8 +152,32 @@ jobs:
                   raise SystemExit(f"Missing {label} from ESP-IDF build manifest: {candidate}")
               return candidate
 
-          artifact(0x1000, "bootloader")
-          artifact(0x8000, "partition table")
+          bootloader = artifact(0x1000, "bootloader")
+          partition_table = artifact(0x8000, "partition table")
+          csv_partitions = [
+              (row[0].strip(), int(row[3].strip(), 0), int(row[4].strip(), 0))
+              for row in rows
+              if row and len(row) >= 5 and row[0].strip() and not row[0].strip().startswith("#")
+          ]
+          binary_partitions = []
+          table_bytes = partition_table.read_bytes()
+          for position in range(0, len(table_bytes) - 31, 32):
+              magic = int.from_bytes(table_bytes[position:position + 2], "little")
+              if magic == 0xFFFF or magic == 0xEBEB:
+                  break
+              if magic != 0x50AA:
+                  raise SystemExit(f"Invalid partition-table entry magic at {position:#x}: {magic:#x}")
+              offset = int.from_bytes(table_bytes[position + 4:position + 8], "little")
+              size = int.from_bytes(table_bytes[position + 8:position + 12], "little")
+              label = table_bytes[position + 12:position + 28].split(b"\0", 1)[0].decode("ascii")
+              binary_partitions.append((label, offset, size))
+          if sorted(binary_partitions) != sorted(csv_partitions):
+              raise SystemExit(
+                  f"Partition-table binary does not match partitions.csv:\n"
+                  f"binary={sorted(binary_partitions)}\ncsv={sorted(csv_partitions)}"
+              )
+          print(f"Verified {len(binary_partitions)} partition entries against generated table bytes")
+
           app = app_path.read_bytes()
           args = [sys.executable, "-m", "esptool", "--chip", "esp32", "merge_bin",
                   "--format", "raw", "--flash_mode", "dio", "--flash_freq", "40m",
@@ -176,6 +200,9 @@ jobs:
               merged.seek(0x1000)
               if merged.read(1) != b"\xE9":
                   raise SystemExit("Merged image missing bootloader magic at 0x1000")
+              merged.seek(0x8000)
+              if merged.read(len(table_bytes)) != table_bytes:
+                  raise SystemExit("Merged partition-table bytes at 0x8000 differ from ESP-IDF output")
               merged.seek(0x20000)
               if merged.read(len(app)) != app:
                   raise SystemExit("Merged app bytes at 0x20000 differ from Rust ELF-derived app image")
