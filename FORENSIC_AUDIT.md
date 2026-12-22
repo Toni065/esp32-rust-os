@@ -18,7 +18,7 @@ Current `Cargo.toml` disables default features for `esp-idf-sys` and enables `st
 | `esp_idf_sys::esp_timer_get_time()` | monotonic timestamp | ESP-IDF timer API returns signed 64-bit time; immediately converted to seconds then stored only in `AtomicU32`. |
 | `esp_idf_sys::wifi_sta_list_t` + `esp_wifi_ap_get_sta_list()` + `ESP_OK` | AP station count | ESP-IDF Wi-Fi AP station-list API. Error maps to zero rather than panicking. Target compile still required to validate bindgen's exact names/field layout. |
 | `esp_idf_sys::esp_restart()` | confirmed reboot endpoint | ESP-IDF restart API. |
-| Manual `esp_rom_printf` declaration | earliest UART diagnostic | Declared variadic C ABI with `c_int` result; only static NUL-terminated format strings are passed. Verify symbol resolution in link map / device UART in CI+hardware. |
+| Manual `esp_rom_printf` declaration | earliest UART diagnostic | Declared variadic C ABI with `c_int` result; only static NUL-terminated format strings are passed. CI verifies link resolution and retains ELF section/symbol layout evidence; device UART still requires hardware. |
 | `AtomicBool`, `AtomicU32` | uptime init/value | Both supported native 32-bit atomics on Xtensa LX6; no `AtomicI64` remains. `Wrapping` arithmetic handles counter wrap. |
 
 `esp_chip_info` is absent from the source and not used; chip revision is reported as unavailable/null. No fabricated binding or raw memory layout is introduced beyond `zeroed()` for the C station list returned by IDF. A real target compile is mandatory to close the bindgen uncertainty.

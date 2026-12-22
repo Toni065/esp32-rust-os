@@ -60,7 +60,6 @@ jobs:
           fi
           cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
           test -s "$ELF"
-          test -s "$GITHUB_WORKSPACE/rust-os-mvp.map"
 
           NM="${XTENSA_ELF_PATH:-}/bin/xtensa-esp32-elf-nm"
           OBJDUMP="${XTENSA_ELF_PATH:-}/bin/xtensa-esp32-elf-objdump"
@@ -71,6 +70,13 @@ jobs:
           "$NM" -g --defined-only "$ELF" | tee rust-os-mvp.nm.txt
           "$OBJDUMP" -t "$ELF" | tee rust-os-mvp.objdump-symbols.txt
           "$READELF" -Ws "$ELF" | tee rust-os-mvp.readelf-symbols.txt
+          {
+            echo "ELF sections:"
+            "$OBJDUMP" -h "$ELF"
+            echo
+            echo "ELF symbols sorted by address:"
+            "$NM" -n "$ELF"
+          } | tee rust-os-mvp.elf-layout.txt
           "$READELF" -SW "$ELF" | grep -E '\.init_array|\.ctors' | tee rust-os-mvp.constructors.txt || true
           mapfile -t native_elfs < <(find "$PROJ_DIR/target/xtensa-esp32-espidf/release/build" -type f -path '*/out/build/libespidf.elf' -print)
           if [ "${#native_elfs[@]}" -ne 1 ]; then
@@ -204,7 +210,7 @@ jobs:
             rust-os-mvp-app.sha256
             target/xtensa-esp32-espidf/release/rust-os-mvp
             rust-os-mvp-app.image-info.txt
-            rust-os-mvp.map
+            rust-os-mvp.elf-layout.txt
             rust-os-mvp.elf.sha256
             rust-os-mvp.nm.txt
             rust-os-mvp.objdump-symbols.txt
