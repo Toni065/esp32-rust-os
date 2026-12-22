@@ -98,7 +98,7 @@ Passed in GitHub Actions:
 - `rust-os-mvp-app.bin` was 1,048,448 bytes, began with image magic `0xE9`, and contained the ROM `app_main` marker. CI compared those app bytes with the merged image at `0x20000`; it also checked bootloader magic at `0x1000` and asserted `ota_0` at `0x20000` within the CSV partition size.
 - Run `51064409475` on commit `570a232a15a650f329a1ad47e3b80f5fda7c9ddd` succeeded, including the generated partition-table binary comparison against all seven `partitions.csv` entries and exact table-byte comparison at merged offset `0x8000`.
 - Downloaded artifact `esp32-rustos-mvp-bin` contains `dependency-features.txt`, `rust-os-mvp.nm.txt`, `native-libespidf-app-main.txt`, `rust-os-mvp-app.image-info.txt`, ELF section/symbol layout evidence, and merged/app/ELF checksum files. `sha256sum -c` passed for all three checksums after download.
-- Latest merged image SHA-256: `312aa6d1a3c7ef96d63df43104f5532562822abd008fd872a3e95fa2658cf9f6`; image length is 1,179,520 bytes. The artifact confirms Rust `T app_main` at `0x400d6878` and separately records native helper `T app_main` at `0x400e292c`.
+- Run `51065205185` on commit `bf6f94f1b5bf21c9fd346ac81775bdab4e4e9d11` also succeeded. Its merged image was 1,179,520 bytes; the artifact contains the run-specific merged/app/ELF hashes and confirms Rust `T app_main` at `0x400d6878`, separately from native helper `T app_main` at `0x400e292c`.
 
 Hardware verification boundary:
 - The target board is not attached to this session. No claim is made that the image was flashed or that UART/AP/HTTP behavior was observed on physical hardware.
