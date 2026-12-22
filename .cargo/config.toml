@@ -3,6 +3,7 @@ target = "xtensa-esp32-espidf"
 
 [target.xtensa-esp32-espidf]
 linker = "ldproxy"
+rustflags = ["-C", "link-arg=-Wl,-Map=rust-os-mvp.map"]
 
 [env]
 # esp-idf-sys copies this file into its generated CMake project before configure.

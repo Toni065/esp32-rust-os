@@ -46,7 +46,6 @@ jobs:
           export CARGO_HOME=/home/esp/.cargo
           export ESP_IDF_GLOB_PARTITIONS_BASE="$GITHUB_WORKSPACE"
           export ESP_IDF_GLOB_PARTITIONS_CSV=partitions.csv
-          export CARGO_TARGET_XTENSA_ESP32_ESPIDF_RUSTFLAGS="-C link-arg=-Wl,-Map=$GITHUB_WORKSPACE/rust-os-mvp.map"
           unset CARGO_BUILD_TARGET
 
           PROJ_DIR="$GITHUB_WORKSPACE"
