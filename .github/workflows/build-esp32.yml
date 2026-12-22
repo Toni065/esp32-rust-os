@@ -148,3 +148,4 @@ jobs:
           path: |
             esp32_rustos_full.bin
             esp32_rustos_full.bin.sha256
+            target/xtensa-esp32-espidf/release/rust-os-mvp
