@@ -24,128 +24,192 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache IDF & Cargo build
+      - name: Cache ESP-IDF toolchain and Cargo registry
         uses: actions/cache@v4
         with:
           path: |
             .embuild
             /home/esp/.cargo/registry
             /home/esp/.cargo/git
-            target
-          key: esp32-idf-rust-v5.2.2-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'sdkconfig.defaults', 'partitions.csv', '.cargo/config.toml') }}
+          key: esp32-idf-rust-v5.2.2-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'sdkconfig.defaults', 'partitions.csv', '.cargo/config.toml', 'build.rs') }}
           restore-keys: |
             esp32-idf-rust-v5.2.2-${{ runner.os }}-
 
-      - name: Check toolchain & build firmware
+      - name: Build, inspect entry point, and export ELF evidence
+        shell: bash
         run: |
+          set -euo pipefail
           git config --global --add safe.directory '*'
-          if [ -f "/home/esp/export-esp.sh" ]; then
-            . "/home/esp/export-esp.sh"
-          fi
-          unset CARGO_BUILD_TARGET
+          . /home/esp/export-esp.sh
           export ESP_IDF_VERSION=v5.2.2
           export RUSTUP_HOME=/home/esp/.rustup
           export CARGO_HOME=/home/esp/.cargo
-          env | grep -E 'IDF|ESP|RUST|CARGO' | sort
+          export ESP_IDF_GLOB_PARTITIONS_BASE="$GITHUB_WORKSPACE"
+          export ESP_IDF_GLOB_PARTITIONS_CSV=partitions.csv
+          export CARGO_TARGET_XTENSA_ESP32_ESPIDF_RUSTFLAGS="-C link-arg=-Wl,-Map=$GITHUB_WORKSPACE/rust-os-mvp.map"
+          unset CARGO_BUILD_TARGET
 
-          CARGO_PATH=$(find . -maxdepth 4 -name Cargo.toml | head -n 1)
-          test -n "$CARGO_PATH" || (echo "Cargo.toml tidak ditemukan" && exit 1)
-          PROJ_DIR=$(cd "$(dirname "$CARGO_PATH")" && pwd)
-          echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
-          cd "$PROJ_DIR"
-
-          echo "## Cargo feature graph" >> "$GITHUB_STEP_SUMMARY"
-          cargo +esp tree --locked -e features -i esp-idf-sys >> "$GITHUB_STEP_SUMMARY"
-          cargo +esp tree --locked -e features -i esp-idf-hal >> "$GITHUB_STEP_SUMMARY"
-          cargo +esp tree --locked -e features -i esp-idf-svc >> "$GITHUB_STEP_SUMMARY"
-          cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
-
+          PROJ_DIR="$GITHUB_WORKSPACE"
           ELF="$PROJ_DIR/target/xtensa-esp32-espidf/release/rust-os-mvp"
-          test -f "$ELF" || (echo "Built ELF not found: $ELF" && exit 1)
-          NM="${XTENSA_ELF_PATH:+$XTENSA_ELF_PATH/bin/xtensa-esp32-elf-nm}"
-          if [ -z "$NM" ] || [ ! -x "$NM" ]; then
-            NM=$(command -v xtensa-esp32-elf-nm || true)
+          echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
+          echo "ELF=$ELF" >> "$GITHUB_ENV"
+          rustc +esp --version
+          cargo +esp tree --locked -e features -i esp-idf-sys | tee dependency-features.txt
+          if grep -q 'feature "binstart"' dependency-features.txt; then
+            echo "binstart must remain disabled: firmware defines the sole app_main directly" >&2
+            exit 1
           fi
-          test -n "$NM" || (echo "xtensa-esp32-elf-nm not found" && exit 1)
-          APP_MAIN_COUNT=$("$NM" "$ELF" | awk '$3 == "app_main"' | wc -l)
-          test "$APP_MAIN_COUNT" -eq 1 || (echo "Expected exactly one app_main symbol, found $APP_MAIN_COUNT" && "$NM" "$ELF" | grep app_main || true && exit 1)
-          echo "Verified exactly one app_main symbol in $ELF"
+          cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
+          test -s "$ELF"
+          test -s "$GITHUB_WORKSPACE/rust-os-mvp.map"
 
-      - name: Export merged ESP32 firmware image
+          NM="${XTENSA_ELF_PATH:-}/bin/xtensa-esp32-elf-nm"
+          OBJDUMP="${XTENSA_ELF_PATH:-}/bin/xtensa-esp32-elf-objdump"
+          READELF="${XTENSA_ELF_PATH:-}/bin/xtensa-esp32-elf-readelf"
+          command -v "$NM" >/dev/null 2>&1 || NM=$(command -v xtensa-esp32-elf-nm)
+          command -v "$OBJDUMP" >/dev/null 2>&1 || OBJDUMP=$(command -v xtensa-esp32-elf-objdump)
+          command -v "$READELF" >/dev/null 2>&1 || READELF=$(command -v xtensa-esp32-elf-readelf)
+          "$NM" -g --defined-only "$ELF" | tee rust-os-mvp.nm.txt
+          "$OBJDUMP" -t "$ELF" | tee rust-os-mvp.objdump-symbols.txt
+          "$READELF" -Ws "$ELF" | tee rust-os-mvp.readelf-symbols.txt
+          "$READELF" -SW "$ELF" | grep -E '\.init_array|\.ctors' | tee rust-os-mvp.constructors.txt || true
+          mapfile -t native_elfs < <(find "$PROJ_DIR/target/xtensa-esp32-espidf/release/build" -type f -path '*/out/build/libespidf.elf' -print)
+          if [ "${#native_elfs[@]}" -ne 1 ]; then
+            printf 'Expected one esp-idf-sys native helper ELF, found %s\n' "${#native_elfs[@]}" >&2
+            printf '%s\n' "${native_elfs[@]}" >&2
+            exit 1
+          fi
+          "$NM" -A "${native_elfs[0]}" | grep -w app_main | tee native-libespidf-app-main.txt || true
+          echo "Native helper ELF: ${native_elfs[0]} (recorded for comparison only; never merged as Rust app)" | tee -a "$GITHUB_STEP_SUMMARY"
+          APP_MAIN_COUNT=$(awk '$2 == "T" && $3 == "app_main" { n++ } END { print n+0 }' rust-os-mvp.nm.txt)
+          if [ "$APP_MAIN_COUNT" -ne 1 ]; then
+            echo "Expected exactly one strong global app_main (type T), found $APP_MAIN_COUNT" >&2
+            grep -w app_main rust-os-mvp.nm.txt rust-os-mvp.objdump-symbols.txt rust-os-mvp.readelf-symbols.txt || true
+            exit 1
+          fi
+          APP_MAIN_ADDR=$(awk '$2 == "T" && $3 == "app_main" { print $1 }' rust-os-mvp.nm.txt)
+          echo "ELF app_main=$APP_MAIN_ADDR; sole strong global symbol" | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum "$ELF" | tee rust-os-mvp.elf.sha256
+          echo "ELF_SHA256=$(sha256sum "$ELF" | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Build flash image from the Rust ELF (not ESP-IDF's native stub app)
+        shell: bash
         run: |
-          if [ -f "/home/esp/export-esp.sh" ]; then
-            . "/home/esp/export-esp.sh"
-          fi
-          OUT_BIN="${GITHUB_WORKSPACE}/esp32_rustos_full.bin"
-          BUILD_ROOT=$(find "$PROJ_DIR/target" -type d -path '*/out/build' | head -n 1)
-          test -n "$BUILD_ROOT" || (echo "ESP-IDF build output directory not found" && exit 1)
-          FLASH_MANIFEST="${BUILD_ROOT}/flasher_args.json"
-          test -f "$FLASH_MANIFEST" || (echo "ESP-IDF flash manifest not found: $FLASH_MANIFEST" && exit 1)
+          set -euo pipefail
+          . /home/esp/export-esp.sh
+          export ESP_IDF_GLOB_PARTITIONS_BASE="$GITHUB_WORKSPACE"
+          export ESP_IDF_GLOB_PARTITIONS_CSV=partitions.csv
           python3 -m pip install --break-system-packages --disable-pip-version-check --quiet esptool==4.7.0
-          python3 - "$FLASH_MANIFEST" "$OUT_BIN" <<'PY'
-          import json
-          import pathlib
-          import subprocess
-          import sys
 
-          manifest_path = pathlib.Path(sys.argv[1])
-          output_path = pathlib.Path(sys.argv[2])
-          manifest = json.loads(manifest_path.read_text())
-          flash_files = manifest.get("flash_files", {})
-          if not flash_files:
-              raise SystemExit("ESP-IDF flash manifest contains no flash files")
-          normalized_offsets = {int(offset, 0) for offset in flash_files}
-          if 0x20000 not in normalized_offsets:
-              raise SystemExit(f"No app image at ota_0 offset 0x20000: {flash_files}")
-          if 0x8000 not in normalized_offsets or 0x1000 not in normalized_offsets:
-              raise SystemExit(f"Bootloader/partition-table offsets missing: {flash_files}")
-
-          command = [
-              sys.executable,
-              "-m",
-              "esptool",
-              "--chip",
-              manifest["extra_esptool_args"]["chip"],
-              "merge_bin",
-              "--format",
-              "raw",
-              *manifest["write_flash_args"],
-              "-o",
-              str(output_path),
-          ]
-          for offset, relative_path in sorted(
-              flash_files.items(), key=lambda item: int(item[0], 0)
-          ):
-              image_path = manifest_path.parent / relative_path
-              if not image_path.is_file():
-                  if image_path.name == "ota_data_initial.bin":
-                      print("Leaving OTA data erased; the bootloader selects ota_0")
-                      continue
-                  raise SystemExit(f"ESP-IDF flash image is missing: {image_path}")
-              command.extend((offset, str(image_path)))
-
-          subprocess.run(command, check=True)
-          if not output_path.is_file() or output_path.stat().st_size <= 0x20000:
-              raise SystemExit(f"Firmware image was not created or is too short: {output_path}")
-          with output_path.open("rb") as image:
-              image.seek(0x20000)
-              if image.read(1) != b"\xE9":
-                  raise SystemExit("No ESP image magic 0xE9 at app offset 0x20000")
-          import hashlib
-          digest = hashlib.sha256(output_path.read_bytes()).hexdigest()
-          checksum_path = output_path.with_suffix(output_path.suffix + ".sha256")
-          checksum_path.write_text(f"{digest}  {output_path.name}\n")
-          print(f"Created {output_path} ({output_path.stat().st_size} bytes)")
-          print(f"SHA256 {digest}")
-          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write(f"### ESP32 merged image\n\n- File: `{output_path.name}`\n- Size: {output_path.stat().st_size} bytes\n- SHA256: `{digest}`\n- App image magic: `0xE9` at flash offset `0x20000`\n")
+          OUT_BIN="$GITHUB_WORKSPACE/esp32_rustos_full.bin"
+          APP_BIN="$GITHUB_WORKSPACE/rust-os-mvp-app.bin"
+          python3 -m esptool --chip esp32 elf2image \
+            --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            --output "$APP_BIN" "$ELF"
+          test -s "$APP_BIN"
+          python3 - "$APP_BIN" <<'PY'
+          import pathlib, sys
+          app = pathlib.Path(sys.argv[1]).read_bytes()
+          if not app or app[0] != 0xE9:
+              raise SystemExit("Rust ELF conversion did not produce ESP image magic 0xE9")
+          if b"[Rust-OS] app_main entered" not in app:
+              raise SystemExit("ELF-derived app image is missing the explicit app_main ROM marker")
+          print(f"Rust-linked app image: {len(app)} bytes; magic=0x{app[0]:02x}; app_main marker present")
           PY
 
-      - name: Upload .bin artifact
+          mapfile -t manifests < <(find "$PROJ_DIR/target/xtensa-esp32-espidf/release/build" -type f -name flasher_args.json -print)
+          if [ "${#manifests[@]}" -ne 1 ]; then
+            printf 'Expected exactly one current ESP-IDF flasher_args.json, found %s:\n' "${#manifests[@]}" >&2
+            printf '%s\n' "${manifests[@]}" >&2
+            exit 1
+          fi
+          FLASH_MANIFEST="${manifests[0]}"
+          python3 - "$FLASH_MANIFEST" "$APP_BIN" "$OUT_BIN" "$PROJ_DIR/partitions.csv" <<'PY'
+          import csv, hashlib, json, pathlib, subprocess, sys
+          manifest_path, app_path, output_path, csv_path = map(pathlib.Path, sys.argv[1:])
+          manifest = json.loads(manifest_path.read_text())
+          files = manifest.get("flash_files", {})
+          normalized = {int(k, 0): v for k, v in files.items()}
+          for required in (0x1000, 0x8000, 0x20000):
+              if required not in normalized:
+                  raise SystemExit(f"flasher_args.json missing required offset {required:#x}: {files}")
+          rows = list(csv.reader(csv_path.open()))
+          ota0 = next((r for r in rows if r and r[0].strip() == "ota_0"), None)
+          if ota0 is None or int(ota0[3].strip(), 0) != 0x20000:
+              raise SystemExit("partitions.csv must place ota_0 at 0x20000")
+          if len(app_path.read_bytes()) > int(ota0[4].strip(), 0):
+              raise SystemExit("Rust app image exceeds ota_0 partition size")
+
+          def artifact(offset, label):
+              candidate = manifest_path.parent / normalized[offset]
+              if not candidate.is_file():
+                  raise SystemExit(f"Missing {label} from ESP-IDF build manifest: {candidate}")
+              return candidate
+
+          artifact(0x1000, "bootloader")
+          artifact(0x8000, "partition table")
+          app = app_path.read_bytes()
+          args = [sys.executable, "-m", "esptool", "--chip", "esp32", "merge_bin",
+                  "--format", "raw", "--flash_mode", "dio", "--flash_freq", "40m",
+                  "--flash_size", "4MB", "-o", str(output_path)]
+          for offset, relative in sorted(normalized.items()):
+              if offset == 0x20000:
+                  # Never use flasher_args.json's native CMake app payload here.
+                  image_path = app_path
+              else:
+                  image_path = manifest_path.parent / relative
+                  if not image_path.is_file():
+                      if offset == 0xE000 and pathlib.Path(relative).name == "ota_data_initial.bin":
+                          print("OTA data initial image absent; preserving erased 0xff metadata at 0xe000")
+                          continue
+                      raise SystemExit(f"ESP-IDF flash component missing at {offset:#x}: {image_path}")
+              args.extend((hex(offset), str(image_path)))
+          subprocess.run(args, check=True)
+
+          with output_path.open("rb") as merged:
+              merged.seek(0x1000)
+              if merged.read(1) != b"\xE9":
+                  raise SystemExit("Merged image missing bootloader magic at 0x1000")
+              merged.seek(0x20000)
+              if merged.read(len(app)) != app:
+                  raise SystemExit("Merged app bytes at 0x20000 differ from Rust ELF-derived app image")
+          data = output_path.read_bytes()
+          if data[0x20000] != 0xE9:
+              raise SystemExit("Merged image missing ESP app magic at 0x20000")
+          digest = hashlib.sha256(data).hexdigest()
+          (output_path.parent / (output_path.name + ".sha256")).write_text(f"{digest}  {output_path.name}\n")
+          (output_path.parent / "rust-os-mvp-app.sha256").write_text(f"{hashlib.sha256(app).hexdigest()}  {app_path.name}\n")
+          summary = pathlib.Path(__import__("os").environ["GITHUB_STEP_SUMMARY"])
+          summary.write_text(summary.read_text() +
+              f"\n### Flash image verification\n- merged image: `{output_path.name}` ({len(data)} bytes)\n"
+              f"- merged SHA-256: `{digest}`\n- Rust ELF SHA-256: `{__import__('os').environ['ELF_SHA256']}`\n"
+              f"- Rust app SHA-256: `{hashlib.sha256(app).hexdigest()}`\n"
+              "- bootloader image magic: `0xE9` at `0x1000`\n- Rust app image magic: `0xE9` at `0x20000`\n"
+              "- byte-for-byte app payload in merged image: verified\n")
+          print(f"Created {output_path}; SHA256={digest}; Rust ELF SHA256={__import__('os').environ['ELF_SHA256']}")
+          PY
+          sha256sum -c "$OUT_BIN.sha256"
+          sha256sum -c rust-os-mvp-app.sha256
+          sha256sum -c rust-os-mvp.elf.sha256
+          python3 -m esptool --chip esp32 image_info "$APP_BIN" | tee rust-os-mvp-app.image-info.txt
+
+      - name: Upload verified release artifacts and forensic evidence
         uses: actions/upload-artifact@v4
         with:
           name: esp32-rustos-mvp-bin
+          if-no-files-found: error
           path: |
             esp32_rustos_full.bin
             esp32_rustos_full.bin.sha256
+            rust-os-mvp-app.bin
+            rust-os-mvp-app.sha256
             target/xtensa-esp32-espidf/release/rust-os-mvp
+            rust-os-mvp-app.image-info.txt
+            rust-os-mvp.map
+            rust-os-mvp.elf.sha256
+            rust-os-mvp.nm.txt
+            rust-os-mvp.objdump-symbols.txt
+            rust-os-mvp.readelf-symbols.txt
+            rust-os-mvp.constructors.txt
+            native-libespidf-app-main.txt
+            dependency-features.txt
