@@ -12,12 +12,22 @@ use std::{thread, time::Duration};
 
 extern "C" {
     #[link_name = "esp_rom_printf"]
-    fn rom_printf(format: *const core::ffi::c_char);
+    fn rom_printf(format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
 }
 
 fn rom_banner(message: &'static [u8]) {
     unsafe {
-        rom_printf(message.as_ptr().cast());
+        let _ = rom_printf(message.as_ptr().cast());
+    }
+}
+
+fn rom_boot_metrics() {
+    let reset = unsafe { esp_idf_sys::esp_reset_reason() } as u32;
+    let free = unsafe { esp_idf_sys::esp_get_free_heap_size() };
+    let minimum = unsafe { esp_idf_sys::esp_get_minimum_free_heap_size() };
+    let format = b"[BOOT] reset_reason=%u free_heap=%u min_free_heap=%u\r\n\0";
+    unsafe {
+        let _ = rom_printf(format.as_ptr().cast(), reset, free, minimum);
     }
 }
 
@@ -25,8 +35,10 @@ fn rom_banner(message: &'static [u8]) {
 /// disabled: this symbol makes the firmware startup path explicit and auditable.
 #[no_mangle]
 pub extern "C" fn app_main() {
+    rom_banner(b"[Rust-OS] app_main entered\r\n\0");
+    rom_boot_metrics();
+    rom_banner(b"[BOOT] link_patches\r\n\0");
     esp_idf_sys::link_patches();
-    rom_banner(b"[1/5] link_patches\r\n\0");
     raw_boot_banner();
     std::panic::set_hook(Box::new(panic_hook));
     EspLogger::initialize_default();
@@ -36,7 +48,6 @@ pub extern "C" fn app_main() {
 }
 
 fn raw_boot_banner() {
-    rom_banner(b"[Rust-OS] app_main entered\r\n\0");
     println!("========================================");
     println!("[Rust-OS] app_main entered");
     println!("[Rust-OS] {}", sys_stats::boot_diagnostics());
