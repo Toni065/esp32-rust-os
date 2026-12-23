@@ -1085,6 +1085,7 @@ dependencies = [
  "esp-idf-sys",
  "heapless",
  "log",
+ "serde_json",
 ]
 
 [[package]]

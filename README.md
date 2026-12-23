@@ -1,6 +1,16 @@
 # Rust-OS MVP — ESP32 DevKit V1 / ESP-IDF 5.2.2
 
-Wi-Fi AP firmware for ESP32-WROOM-32: `ESP32-RustOS` at `192.168.4.1`, offline embedded dashboard, and JSON health/stat endpoints. Target is `xtensa-esp32-espidf`, 4 MB flash, DIO 40 MHz. The default AP is open and intended only for local setup; `POST /api/reboot` accepts the body `REBOOT`, which is a convenience guard, not authentication.
+Wi-Fi AP firmware for ESP32-WROOM-32: `ESP32-RustOS` at `192.168.4.1`, offline embedded dashboard, and JSON health/stat endpoints. Target is `xtensa-esp32-espidf`, 4 MB flash, DIO 40 MHz. The default AP is open and intended only for local setup. Management mutations are disabled while the AP is open.
+
+## Optional Phase 2 features and management security
+
+The default build keeps all Phase 2 features disabled. Build opt-in features with Cargo's `--features` option: `wifi-sta` enables AP+STA Wi-Fi management, `terminal` enables the bounded allowlist console, `device-probe` enables read-only system diagnostics, and `ble` enables BLE preflight endpoints only. BLE scan and advertising remain unavailable until a NimBLE host is linked and owned by the firmware.
+
+`wifi-sta` requires a compile-time `RUSTOS_AP_PASSWORD` containing 8 to 63 bytes. This WPA2 password protects the AP; configuration fails rather than enabling credential-management routes over an open AP. When a protected AP is configured, startup generates a random per-boot management token and prints it to the UART log only. Send it in the `X-RustOS-Token` header, with `Host: 192.168.4.1` and same-origin `Origin: http://192.168.4.1`, for Wi-Fi management, terminal, and device-probe requests. The reboot endpoint requires the protected AP and same-origin headers plus the exact request body `REBOOT`. The 500 ms process-wide mutation cooldown and request-size limits are additional safeguards, not authentication.
+
+These controls do not provide transport encryption: the dashboard and API use plain HTTP, so credentials and management-token traffic on the AP are not encrypted in transit. Wi-Fi credentials are stored in a single NVS blob but NVS encryption is not enabled; physical flash access can expose them. Do not treat this configuration as suitable for production or an untrusted environment.
+
+The terminal is not a shell. Its allowlist is read-only except for `reboot confirm`, which schedules a reboot; it does not expose arbitrary commands, GPIO writes, or bus probing. Device diagnostics are read-only and do not scan hardware buses.
 
 ## Forensic conclusion: why `app_main()` returned
 
@@ -74,7 +84,7 @@ cargo espflash flash --release --monitor --port /dev/ttyUSB0
 
 Serial 115200 should show, in order, `[Rust-OS] app_main entered`, `[BOOT] reset_reason=...`, `[BOOT] link_patches`, numbered startup stages, `AP active: SSID=ESP32-RustOS IP=192.168.4.1`, then HTTP dashboard status. If `[Rust-OS] app_main entered` is absent while IDF says app_main returned, retain the flash readback and compare it to the artifact; the CI symbol report alone cannot establish which bytes reached the board.
 
-Connect to `ESP32-RustOS`; test `/`, `/api/stats`, `/api/health`, then optionally send `POST /api/reboot` with exact body `REBOOT`. AP is open; no strong authentication is provided.
+Connect to `ESP32-RustOS`; test `/`, `/api/stats`, and `/api/health`. On the default open setup AP, management mutations (including reboot) are disabled. With a compile-time WPA2 AP password, `POST /api/reboot` additionally requires same-origin `Host`/`Origin` headers and exact body `REBOOT`; it is still not strong authentication.
 
 ## Current verification boundary
 
