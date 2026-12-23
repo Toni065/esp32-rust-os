@@ -13,7 +13,7 @@ pub const INDEX_HTML: &str = r##"<!doctype html>
 <main class="wrap">
 <header class="top"><div class="brand"><div class="mark">R</div><div><div class="eyebrow">Embedded system / local</div><h1>Rust-OS · ESP32</h1></div></div><div class="badge"><span class="dot"></span>LOCAL DEVICE</div></header>
 <section class="hero"><div><div class="eyebrow">Network ready</div><p>Use only on the trusted device setup network.</p></div><div><strong>ESP32-RustOS</strong><br><small>http://192.168.4.1</small></div></section>
-<section class="card"><div class="label">UART pairing token</div><p>Enter the current boot token printed on UART. It is kept in this browser tab session only.</p><div class="row"><input id="token" class="field" type="password" autocomplete="off" placeholder="Per-boot X-RustOS-Token"><button id="saveToken" type="button">Use for this session</button><button id="clearToken" type="button">Forget</button></div><div id="authMessage" class="footer">Management calls require a valid token and the AP origin.</div></section>
+<section class="card"><div class="label">UART pairing token</div><p>Enter the current boot token printed on UART. It is kept in this browser tab session only.</p><div class="row"><input id="token" class="field" type="password" autocomplete="off" placeholder="32-character lowercase hex"><button id="saveToken" type="button">Use for this session</button><button id="clearToken" type="button">Forget</button></div><div id="authMessage" class="footer">Checking access mode…</div></section>
 <nav class="tabs" aria-label="Sections"><button class="tab active" data-page="dashboard">Dashboard</button><button class="tab" data-page="wifi">Wi-Fi</button><button class="tab" data-page="terminal">Terminal</button><button class="tab" data-page="device">Device Probe</button><button class="tab" data-page="bt">BT Status</button></nav>
 <section id="dashboard" class="page"><div class="grid"><article class="card"><div class="label">Uptime</div><div id="uptime" class="value">—</div></article><article class="card"><div class="label">Free heap</div><div id="heap" class="value">—</div></article><article class="card"><div class="label">Minimum free heap</div><div id="minheap" class="value">—</div></article><article class="card"><div class="label">Chip</div><div id="chip" class="value">ESP32</div></article><article class="card"><div class="label">Access point</div><div id="ssid" class="value">ESP32-RustOS</div></article><article class="card"><div class="label">Connected clients</div><div id="clients" class="value">—</div></article></div><div class="row"><button id="refresh">Refresh stats</button><button id="reboot">Reboot device</button></div><div id="status" class="footer">Loading system stats…</div></section>
 <section id="wifi" class="page" hidden><article class="card"><div class="label">Wi-Fi status</div><button id="wifiStatus">Refresh status</button><pre id="wifiStatusOut">Status requires wifi-sta build and session token.</pre></article><article class="card"><div class="label">Scan networks</div><button id="wifiScan">Scan (bounded)</button><pre id="wifiScanOut">No scan requested.</pre></article><article class="card"><div class="label">Connect STA / APSTA</div><p>Connecting requires explicit confirmation. APSTA keeps setup access available.</p><form id="wifiForm"><label for="ssidInput">SSID</label><input id="ssidInput" class="field" maxlength="32" required><label for="passwordInput">Wi-Fi password</label><input id="passwordInput" class="field" type="password" maxlength="63" autocomplete="new-password"><div class="row"><button type="submit">Connect</button><button id="wifiClear" type="button">Clear saved credentials</button></div></form><pre id="wifiConnectOut">Not connected.</pre></article></section>
@@ -33,11 +33,9 @@ function requestHeaders(extra={}){
   if(token)headers.set('X-RustOS-Token',token);
   return headers;
 }
-
 function explainStatus(status){
   return ({401:'Unauthorized: enter the current UART boot token.',403:'Forbidden: token missing/invalid or request is not from the AP origin.',413:'Request body exceeds the endpoint limit.',415:'Unsupported media type; use application/json.',429:'Rate limited; wait for the cooldown before retrying.',503:'Service unavailable; BLE is preflight-only or a feature is unavailable.'})[status]||('HTTP '+status);
 }
-
 async function request(url,options={}){
   const response=await fetch(url,{cache:'no-store',...options,headers:requestHeaders(options.headers||{})});
   const text=await response.text();
@@ -46,96 +44,39 @@ async function request(url,options={}){
   if(!response.ok)throw Error(explainStatus(response.status)+(data.error?': '+data.error:''));
   return data;
 }
-
 function show(selector,value){$(selector).textContent=String(value)}
 function showJson(selector,value){show(selector,JSON.stringify(value,null,2))}
 function showError(selector,error){show(selector,error.message)}
+async function refreshSecurityStatus(){
+  try{
+    const status=await request('/api/security/status');
+    if(status&&typeof status==='object'){
+      if(status.access_mode==='open-ap-locked')show('#authMessage','Mode: open-ap-locked. Management endpoints stay locked; rebuild with WPA2 RUSTOS_AP_PASSWORD to enable pairing.');
+      else if(status.access_mode==='token-required')show('#authMessage',status.token_ready?'Mode: token-required. Copy the 32-hex X-RustOS-Token from the UART pairing block.':'Mode: token-required, but no boot token is ready; check UART startup errors.');
+      else show('#authMessage','Unknown management access mode.');
+    }else show('#authMessage','Security status response was invalid.');
+  }catch(error){showError('#authMessage',error)}
+}
 function formatBytes(value){const bytes=Number(value)||0;return bytes>=1048576?(bytes/1048576).toFixed(2)+' MiB':(bytes/1024).toFixed(1)+' KiB'}
-
 $('#saveToken').onclick=()=>{
   const token=$('#token').value.trim();
-  sessionStorage.setItem(tokenKey,token);
-  $('#authMessage').textContent=token?'Token saved for this browser tab session only.':'No token entered.';
+  if(!/^[0-9a-f]{32}$/.test(token)){sessionStorage.removeItem(tokenKey);$('#authMessage').textContent='Token must contain exactly 32 lowercase hexadecimal characters.';return}
+  sessionStorage.setItem(tokenKey,token);$('#authMessage').textContent='Token saved for this browser tab session only.';
 };
-$('#clearToken').onclick=()=>{
-  sessionStorage.removeItem(tokenKey);
-  $('#token').value='';
-  $('#authMessage').textContent='Session token forgotten.';
-};
-
-document.querySelectorAll('.tab').forEach(button=>button.onclick=()=>{
-  document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('active'));
-  button.classList.add('active');
-  document.querySelectorAll('.page').forEach(page=>page.hidden=true);
-  $('#'+button.dataset.page).hidden=false;
-});
-
-async function refresh(){
-  try{
-    const stats=await request('/api/stats');
-    show('#uptime',stats.uptime);
-    show('#heap',formatBytes(stats.free_heap_bytes)+' free');
-    show('#minheap',formatBytes(stats.min_free_heap_bytes)+' watermark');
-    show('#chip','ESP32 · rev '+stats.chip_revision+' · '+stats.cores+' cores');
-    show('#ssid',stats.ap_ssid);
-    show('#clients',stats.ap_clients+' connected');
-    show('#status','Live · updated '+new Date().toLocaleTimeString());
-  }catch(error){showError('#status',error)}
-}
-
+$('#clearToken').onclick=()=>{sessionStorage.removeItem(tokenKey);$('#token').value='';$('#authMessage').textContent='Session token forgotten.'};
+document.querySelectorAll('.tab').forEach(button=>button.onclick=()=>{document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('active'));button.classList.add('active');document.querySelectorAll('.page').forEach(page=>page.hidden=true);$('#'+button.dataset.page).hidden=false});
+async function refresh(){try{const stats=await request('/api/stats');show('#uptime',stats.uptime);show('#heap',formatBytes(stats.free_heap_bytes)+' free');show('#minheap',formatBytes(stats.min_free_heap_bytes)+' watermark');show('#chip','ESP32 · rev '+stats.chip_revision+' · '+stats.cores+' cores');show('#ssid',stats.ap_ssid);show('#clients',stats.ap_clients+' connected');show('#status','Live · updated '+new Date().toLocaleTimeString())}catch(error){showError('#status',error)}}
 $('#refresh').onclick=refresh;
-$('#reboot').onclick=async()=>{
-  if(!confirm('Reboot the ESP32 now?'))return;
-  try{
-    await request('/api/reboot',{method:'POST',headers:{'Content-Type':'text/plain'},body:'REBOOT'});
-    show('#status','Reboot accepted; reconnect after restart.');
-  }catch(error){show('#status','Reboot failed: '+error.message)}
-};
-
-$('#wifiStatus').onclick=async()=>{
-  try{showJson('#wifiStatusOut',await request('/api/wifi/status'))}catch(error){showError('#wifiStatusOut',error)}
-};
-$('#wifiScan').onclick=async()=>{
-  try{showJson('#wifiScanOut',await request('/api/wifi/scan'))}catch(error){showError('#wifiScanOut',error)}
-};
-$('#wifiForm').onsubmit=async event=>{
-  event.preventDefault();
-  if(!confirm('Connect using these credentials? Confirm action: CONNECT'))return;
-  const payload=JSON.stringify({ssid:$('#ssidInput').value,password:$('#passwordInput').value,mode:'apsta',timeout_ms:10000,confirm:'CONNECT'});
-  if(new TextEncoder().encode(payload).length>256){show('#wifiConnectOut','Request exceeds the 256-byte API body limit.');return}
-  try{
-    showJson('#wifiConnectOut',await request('/api/wifi/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:payload}));
-    $('#passwordInput').value='';
-  }catch(error){showError('#wifiConnectOut',error)}
-};
-$('#wifiClear').onclick=async()=>{
-  if(!confirm('Forget saved STA credentials?'))return;
-  try{showJson('#wifiConnectOut',await request('/api/wifi/clear',{method:'POST',headers:{'Content-Type':'text/plain'},body:'CLEAR'}))}catch(error){showError('#wifiConnectOut',error)}
-};
-
-$('#termForm').onsubmit=async event=>{
-  event.preventDefault();
-  const command=$('#termInput').value;
-  if(!command)return;
-  $('#termInput').value='';
-  try{
-    const result=await request('/api/term',{method:'POST',headers:{'Content-Type':'text/plain'},body:command});
-    $('#termOut').textContent+='\n> '+command+'\n'+(result.output||JSON.stringify(result));
-    $('#termOut').scrollTop=$('#termOut').scrollHeight;
-  }catch(error){$('#termOut').textContent+='\n'+error.message}
-};
-$('#termHistory').onclick=async()=>{
-  try{showJson('#termHistoryOut',await request('/api/term/history'))}catch(error){showError('#termHistoryOut',error)}
-};
-$('#deviceRefresh').onclick=async()=>{
-  try{showJson('#deviceOut',await request('/api/device'))}catch(error){showError('#deviceOut',error)}
-};
-$('#btRefresh').onclick=async()=>{
-  try{showJson('#btOut',await request('/api/bt/status'))}catch(error){showError('#btOut',error)}
-};
-
-refresh();
-setInterval(refresh,3000);
+$('#reboot').onclick=async()=>{if(!confirm('Reboot the ESP32 now?'))return;try{await request('/api/reboot',{method:'POST',headers:{'Content-Type':'text/plain'},body:'REBOOT'});show('#status','Reboot accepted; reconnect after restart.')}catch(error){show('#status','Reboot failed: '+error.message)}};
+$('#wifiStatus').onclick=async()=>{try{showJson('#wifiStatusOut',await request('/api/wifi/status'))}catch(error){showError('#wifiStatusOut',error)}};
+$('#wifiScan').onclick=async()=>{try{showJson('#wifiScanOut',await request('/api/wifi/scan'))}catch(error){showError('#wifiScanOut',error)}};
+$('#wifiForm').onsubmit=async event=>{event.preventDefault();if(!confirm('Connect using these credentials? Confirm action: CONNECT'))return;const payload=JSON.stringify({ssid:$('#ssidInput').value,password:$('#passwordInput').value,mode:'apsta',timeout_ms:10000,confirm:'CONNECT'});if(new TextEncoder().encode(payload).length>256){show('#wifiConnectOut','Request exceeds the 256-byte API body limit.');return}try{showJson('#wifiConnectOut',await request('/api/wifi/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:payload}));$('#passwordInput').value=''}catch(error){showError('#wifiConnectOut',error)}};
+$('#wifiClear').onclick=async()=>{if(!confirm('Forget saved STA credentials?'))return;try{showJson('#wifiConnectOut',await request('/api/wifi/clear',{method:'POST',headers:{'Content-Type':'text/plain'},body:'CLEAR'}))}catch(error){showError('#wifiConnectOut',error)}};
+$('#termForm').onsubmit=async event=>{event.preventDefault();const command=$('#termInput').value;if(!command)return;$('#termInput').value='';try{const result=await request('/api/term',{method:'POST',headers:{'Content-Type':'text/plain'},body:command});$('#termOut').textContent+='\n> '+command+'\n'+(result.output||JSON.stringify(result));$('#termOut').scrollTop=$('#termOut').scrollHeight}catch(error){$('#termOut').textContent+='\n'+error.message}};
+$('#termHistory').onclick=async()=>{try{showJson('#termHistoryOut',await request('/api/term/history'))}catch(error){showError('#termHistoryOut',error)}};
+$('#deviceRefresh').onclick=async()=>{try{showJson('#deviceOut',await request('/api/device'))}catch(error){showError('#deviceOut',error)}};
+$('#btRefresh').onclick=async()=>{try{showJson('#btOut',await request('/api/bt/status'))}catch(error){showError('#btOut',error)}};
+refresh();refreshSecurityStatus();setInterval(refresh,3000);
 </script>
 </body>
 </html>"##;
