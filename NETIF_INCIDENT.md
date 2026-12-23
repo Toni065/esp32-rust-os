@@ -8,4 +8,3 @@ The fix keeps the existing STA netif, assigns the replacement AP the unique `RUS
 
 AP start remains limited to three attempts. After a failed `start`, `stop` must succeed before retrying; cleanup errors are returned with the original start error rather than being ignored. `RunningWifi` owns the event loop, NVS partition, and `EspWifi` (including both netifs) for the application lifetime.
 
-The exact-version API and ESP-IDF source have been reviewed. Xtensa build and merged-image verification passed in [run 51077877789](https://github.com/Toni065/esp32-rust-os/actions/runs/51077877789) for source commit `bb7828a`. Physical UART, AP, and HTTP behavior still require a board test.
