@@ -6,7 +6,7 @@ Wi-Fi AP firmware for ESP32-WROOM-32: `ESP32-RustOS` at `192.168.4.1`, offline e
 
 The default build keeps all Phase 2 features disabled. Build opt-in features with Cargo's `--features` option: `wifi-sta` enables AP+STA Wi-Fi management, `terminal` enables the bounded allowlist console, `device-probe` enables read-only system diagnostics, and `ble` enables BLE preflight endpoints only. BLE scan and advertising remain unavailable until a NimBLE host is linked and owned by the firmware.
 
-`wifi-sta` requires a compile-time `RUSTOS_AP_PASSWORD` containing 8 to 63 bytes. This WPA2 password protects the AP; configuration fails rather than enabling credential-management routes over an open AP. When a protected AP is configured, startup generates a random per-boot management token and prints it to the UART log only. Send it in the `X-RustOS-Token` header, with `Host: 192.168.4.1` and same-origin `Origin: http://192.168.4.1`, for Wi-Fi management, terminal, and device-probe requests. The reboot endpoint requires the protected AP and same-origin headers plus the exact request body `REBOOT`. The 500 ms process-wide mutation cooldown and request-size limits are additional safeguards, not authentication.
+`wifi-sta` requires a compile-time `RUSTOS_AP_PASSWORD` containing 8 to 63 bytes. This WPA2 password protects the AP; configuration fails rather than enabling credential-management routes over an open AP. When a protected AP is configured, startup generates a random per-boot management token and prints it to the UART log only. Enter that token in the embedded dashboard; it is kept in `sessionStorage` for the current browser tab and sent in the `X-RustOS-Token` header, with `Host: 192.168.4.1` and same-origin `Origin: http://192.168.4.1`, for Wi-Fi management, terminal, device-probe, and reboot requests. Reboot additionally requires the exact request body `REBOOT`. The 500 ms process-wide mutation cooldown and request-size limits are additional safeguards, not authentication.
 
 These controls do not provide transport encryption: the dashboard and API use plain HTTP, so credentials and management-token traffic on the AP are not encrypted in transit. Wi-Fi credentials are stored in a single NVS blob but NVS encryption is not enabled; physical flash access can expose them. Do not treat this configuration as suitable for production or an untrusted environment.
 
@@ -57,7 +57,7 @@ CI container: `espressif/idf-rust:esp32_latest`, `--user root`, sources `/home/e
 cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
 ```
 
-The CI gate rejects `binstart`, requires exactly one strong global `app_main` in the Rust ELF, dumps linker symbol evidence, derives app image bytes from that ELF, merges those bytes at `0x20000`, checks bootloader magic at `0x1000`, and checks byte-for-byte equality between ELF-derived app and merged payload. Artifact `esp32-rustos-mvp-bin` contains `esp32_rustos_full.bin`, SHA256 files, Rust app bin, ELF checksum, symbol tables, feature graph, and ESP image info. CI success and hardware boot are still separate acceptance gates.
+The CI gate rejects `binstart`, requires exactly one strong global `app_main` in the Rust ELF, dumps linker symbol evidence, derives app image bytes from that ELF, merges those bytes at `0x20000`, checks bootloader magic at `0x1000`, and checks byte-for-byte equality between ELF-derived app and merged payload. It also compiles the opt-in feature set with a CI-only `RUSTOS_AP_PASSWORD` sentinel; that check does not create the release image. Artifact `esp32-rustos-mvp-bin` contains `esp32_rustos_full.bin`, SHA256 files, Rust app bin, ELF checksum, symbol tables, feature graph, and ESP image info. After upload succeeds, CI removes workspace build outputs and temporary evidence files, then reports remaining workspace disk space. Cleanup does not touch `/home/esp/.rustup` or `/home/esp/.cargo`. CI success and hardware boot are separate acceptance gates.
 
 ## Flash runbook (115200 baud)
 
@@ -86,6 +86,6 @@ Serial 115200 should show, in order, `[Rust-OS] app_main entered`, `[BOOT] reset
 
 Connect to `ESP32-RustOS`; test `/`, `/api/stats`, and `/api/health`. On the default open setup AP, management mutations (including reboot) are disabled. With a compile-time WPA2 AP password, `POST /api/reboot` additionally requires same-origin `Host`/`Origin` headers and exact body `REBOOT`; it is still not strong authentication.
 
-## Current verification boundary
+## Verification boundary
 
-This worktree has not been built with Xtensa/ESP-IDF or flashed to the requested board in the current environment. Therefore it is a forensic implementation candidate, not a claimed verified release/PR. The branch must pass its GitHub Actions build and then a readback/serial hardware run before merge. No PR has been opened from this environment.
+The GitHub Actions build verifies the Xtensa default release, Rust ELF entry-point and merged-image layout, artifact checksum, and opt-in feature compile. It does not substitute for flashing the image to an ESP32 and checking the 115200-baud startup log, AP broadcast, HTTP endpoints, or runtime heap. BLE remains preflight-only until a NimBLE host is linked and tested on hardware.

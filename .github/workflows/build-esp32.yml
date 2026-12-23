@@ -228,6 +228,9 @@ jobs:
 
       - name: Compile opt-in feature set
         shell: bash
+        env:
+          # Compile-only sentinel; this is never used to produce or flash an image.
+          RUSTOS_AP_PASSWORD: ci-only-not-a-device-credential
         run: |
           set -euo pipefail
           . /home/esp/export-esp.sh
@@ -261,3 +264,19 @@ jobs:
             rust-os-mvp.constructors.txt
             native-libespidf-app-main.txt
             dependency-features.txt
+
+      - name: Clean generated workspace artifacts after export
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Remove workspace build outputs only; preserve image-owned Rust and Cargo toolchains.
+          rm -rf "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/.embuild"
+          rm -f "$GITHUB_WORKSPACE"/esp32_rustos_full.bin* \
+            "$GITHUB_WORKSPACE"/rust-os-mvp-app.bin \
+            "$GITHUB_WORKSPACE"/rust-os-mvp-app.sha256 \
+            "$GITHUB_WORKSPACE"/rust-os-mvp.elf.sha256 \
+            "$GITHUB_WORKSPACE"/rust-os-mvp.*.txt \
+            "$GITHUB_WORKSPACE"/native-libespidf-app-main.txt \
+            "$GITHUB_WORKSPACE"/dependency-features.txt
+          df -h "$GITHUB_WORKSPACE"

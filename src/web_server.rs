@@ -96,9 +96,10 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
 
     server
         .fn_handler("/api/reboot", Method::Post, |mut request| {
-            if !crate::security::authorize_ap_origin(
+            if !crate::security::authorize(
                 request.header("Host"),
                 request.header("Origin"),
+                request.header("X-RustOS-Token"),
             ) {
                 let mut response = request.into_response(403, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"management authorization required\"}");
