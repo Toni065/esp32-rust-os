@@ -444,5 +444,23 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
             response.write_all(b"ok")
         })
         .map_err(|e| format!("register legacy health route: {e}"))?;
+
+    log::info!("[HTTP] URI handlers registered: /, /api/stats, /api/health, /api/reboot, /api/wifi/status, /health");
+    #[cfg(feature = "wifi-sta")]
+    log::info!("[HTTP] Phase 2 Wi-Fi handlers registered: /api/wifi/scan, /api/wifi/connect, /api/wifi/clear");
+    #[cfg(not(feature = "wifi-sta"))]
+    log::info!("[HTTP] Phase 2 Wi-Fi handlers absent (feature wifi-sta disabled)");
+    #[cfg(feature = "terminal")]
+    log::info!("[HTTP] Phase 2 terminal handlers registered: /api/term, /api/term/history");
+    #[cfg(not(feature = "terminal"))]
+    log::info!("[HTTP] Phase 2 terminal handlers absent (feature terminal disabled)");
+    #[cfg(feature = "device-probe")]
+    log::info!("[HTTP] Phase 2 device handler registered: /api/device");
+    #[cfg(not(feature = "device-probe"))]
+    log::info!("[HTTP] Phase 2 device handler absent (feature device-probe disabled)");
+    #[cfg(feature = "ble")]
+    log::info!("[HTTP] Phase 2 BT preflight handlers registered: /api/bt/status, /api/bt/scan, /api/bt/advertise (scan/advertise return unavailable)");
+    #[cfg(not(feature = "ble"))]
+    log::info!("[HTTP] Phase 2 BT handler absent (feature ble disabled)");
     Ok(server)
 }
