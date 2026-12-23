@@ -35,6 +35,22 @@ pub fn authorize(host: Option<&str>, origin: Option<&str>, supplied: Option<&str
     constant_time_hex_eq(token, supplied.as_bytes())
 }
 
+/// Public, non-secret status for pairing UX. Never includes the token or AP password.
+pub fn status_json() -> String {
+    let (access_mode, management_enabled) = if crate::config::AP_PASSWORD.is_empty() {
+        ("open-ap-locked", false)
+    } else {
+        ("token-required", true)
+    };
+    let token_ready = MANAGEMENT_TOKEN
+        .lock()
+        .map(|stored| stored.is_some())
+        .unwrap_or(false);
+    format!(
+        "{{\"access_mode\":\"{access_mode}\",\"management_enabled\":{management_enabled},\"token_ready\":{token_ready},\"token_delivery\":\"UART-only\"}}"
+    )
+}
+
 pub fn authorize_ap_origin(host: Option<&str>, origin: Option<&str>) -> bool {
     !crate::config::AP_PASSWORD.is_empty()
         && matches!(host, Some("192.168.4.1" | "192.168.4.1:80"))

@@ -6,7 +6,15 @@ Wi-Fi AP firmware for ESP32-WROOM-32: `ESP32-RustOS` at `192.168.4.1`, offline e
 
 The default build keeps all Phase 2 features disabled. Build opt-in features with Cargo's `--features` option: `wifi-sta` enables AP+STA Wi-Fi management, `terminal` enables the bounded allowlist console, `device-probe` enables read-only system diagnostics, and `ble` enables BLE preflight endpoints only. BLE scan and advertising remain unavailable until a NimBLE host is linked and owned by the firmware.
 
-`wifi-sta` requires a compile-time `RUSTOS_AP_PASSWORD` containing 8 to 63 bytes. This WPA2 password protects the AP; configuration fails rather than enabling credential-management routes over an open AP. When a protected AP is configured, startup generates a random per-boot management token and prints it to the UART log only. Enter that token in the embedded dashboard; it is kept in `sessionStorage` for the current browser tab and sent in the `X-RustOS-Token` header, with `Host: 192.168.4.1` and same-origin `Origin: http://192.168.4.1`, for Wi-Fi management, terminal, device-probe, and reboot requests. Reboot additionally requires the exact request body `REBOOT`. The 500 ms process-wide mutation cooldown and request-size limits are additional safeguards, not authentication.
+`wifi-sta` requires a compile-time `RUSTOS_AP_PASSWORD` containing 8 to 63 bytes. This WPA2 password protects the AP; configuration fails rather than enabling credential-management routes over an open AP. When a protected AP is configured, startup generates a random per-boot management token and prints it to UART only as:
+
+```text
+[SECURITY][PAIRING-TOKEN-BEGIN]
+X-RustOS-Token=<32 lowercase hexadecimal characters>
+[SECURITY][PAIRING-TOKEN-END]
+```
+
+The non-secret `GET /api/security/status` returns `open-ap-locked` when the AP is open or `token-required` when a WPA2 AP password enables management. It reports `token_ready` and `token_delivery: "UART-only"` but never the token or AP password. The dashboard reads this status at load, accepts the 32-character lowercase token, keeps it in `sessionStorage` for the current browser tab, and sends it in `X-RustOS-Token`, with `Host: 192.168.4.1` and same-origin `Origin: http://192.168.4.1`, for Wi-Fi management, terminal, device-probe, and reboot requests. Reboot additionally requires the exact request body `REBOOT`. The 500 ms process-wide mutation cooldown and request-size limits are additional safeguards, not authentication.
 
 These controls do not provide transport encryption: the dashboard and API use plain HTTP, so credentials and management-token traffic on the AP are not encrypted in transit. Wi-Fi credentials are stored in a single NVS blob but NVS encryption is not enabled; physical flash access can expose them. Do not treat this configuration as suitable for production or an untrusted environment.
 

@@ -95,6 +95,18 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         .map_err(|e| format!("register health route: {e}"))?;
 
     server
+        .fn_handler("/api/security/status", Method::Get, |request| {
+            let body = crate::security::status_json();
+            let mut response = request.into_response(
+                200,
+                Some("application/json"),
+                &[("Cache-Control", "no-store")],
+            )?;
+            response.write_all(body.as_bytes())
+        })
+        .map_err(|e| format!("register security status route: {e}"))?;
+
+    server
         .fn_handler("/api/reboot", Method::Post, |mut request| {
             if !crate::security::authorize(
                 request.header("Host"),
@@ -445,7 +457,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         })
         .map_err(|e| format!("register legacy health route: {e}"))?;
 
-    log::info!("[HTTP] URI handlers registered: /, /api/stats, /api/health, /api/reboot, /api/wifi/status, /health");
+    log::info!("[HTTP] URI handlers registered: /, /api/stats, /api/health, /api/security/status, /api/reboot, /api/wifi/status, /health");
     #[cfg(feature = "wifi-sta")]
     log::info!("[HTTP] Phase 2 Wi-Fi handlers registered: /api/wifi/scan, /api/wifi/connect, /api/wifi/clear");
     #[cfg(not(feature = "wifi-sta"))]

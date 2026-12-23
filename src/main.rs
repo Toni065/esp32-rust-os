@@ -55,7 +55,11 @@ pub extern "C" fn app_main() {
     EspLogger::initialize_default();
     log::set_max_level(LevelFilter::Info);
     match security::initialize() {
-        Ok(Some(token)) => println!("[SECURITY] management token (UART only): {token}"),
+        Ok(Some(token)) => {
+            println!("[SECURITY][PAIRING-TOKEN-BEGIN]");
+            println!("X-RustOS-Token={token}");
+            println!("[SECURITY][PAIRING-TOKEN-END]");
+        }
         Ok(None) => println!(
             "[SECURITY] management mutations disabled: configure RUSTOS_AP_PASSWORD at build time"
         ),
