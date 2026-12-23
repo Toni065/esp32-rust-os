@@ -226,6 +226,21 @@ jobs:
           sha256sum -c rust-os-mvp.elf.sha256
           python3 -m esptool --chip esp32 image_info "$APP_BIN" | tee rust-os-mvp-app.image-info.txt
 
+      - name: Compile opt-in feature set
+        shell: bash
+        run: |
+          set -euo pipefail
+          . /home/esp/export-esp.sh
+          export ESP_IDF_VERSION=v5.2.2
+          export RUSTUP_HOME=/home/esp/.rustup
+          export CARGO_HOME=/home/esp/.cargo
+          export ESP_IDF_GLOB_PARTITIONS_BASE="$GITHUB_WORKSPACE"
+          export ESP_IDF_GLOB_PARTITIONS_CSV=partitions.csv
+          unset CARGO_BUILD_TARGET
+          cargo +esp check --locked --target xtensa-esp32-espidf \
+            -Zbuild-std=std,panic_abort \
+            --features wifi-sta,terminal,device-probe,ble
+
       - name: Upload verified release artifacts and forensic evidence
         uses: actions/upload-artifact@v4
         with:

@@ -3,17 +3,58 @@ use esp_idf_svc::{
         server::{Configuration, EspHttpServer},
         Method,
     },
-    io::Write,
+    io::{Read, Write},
 };
-use std::{thread, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
 
 pub type RunningServer = EspHttpServer<'static>;
+const MAX_JSON_BODY: usize = 256;
+const MUTATION_COOLDOWN_MS: u128 = 500;
 
-pub fn start() -> Result<RunningServer, String> {
+static LAST_MUTATION: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn mutation_allowed() -> bool {
+    match LAST_MUTATION.lock() {
+        Ok(mut last) => {
+            let now = Instant::now();
+            if last
+                .map(|t| now.duration_since(t).as_millis() < MUTATION_COOLDOWN_MS)
+                .unwrap_or(false)
+            {
+                false
+            } else {
+                *last = Some(now);
+                true
+            }
+        }
+        Err(_) => false,
+    }
+}
+
+fn error_json(message: &str) -> String {
+    let mut escaped = String::with_capacity(message.len() + 8);
+    for ch in message.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            c if c.is_control() => escaped.push(' '),
+            c => escaped.push(c),
+        }
+    }
+    format!("{{\"error\":\"{escaped}\"}}")
+}
+
+pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer, String> {
     let mut server = EspHttpServer::new(&Configuration {
         http_port: crate::config::HTTP_PORT,
         stack_size: 16384,
-        max_uri_handlers: 8,
+        max_uri_handlers: 32,
         ..Default::default()
     })
     .map_err(|e| format!("HTTP server initialization: {e}"))?;
@@ -55,9 +96,27 @@ pub fn start() -> Result<RunningServer, String> {
 
     server
         .fn_handler("/api/reboot", Method::Post, |mut request| {
-            let mut body = [0u8; 16];
-            let count = request.read(&mut body)?;
-            if &body[..count] != b"REBOOT" {
+            if !crate::security::authorize_ap_origin(
+                request.header("Host"),
+                request.header("Origin"),
+            ) {
+                let mut response = request.into_response(403, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"management authorization required\"}");
+            }
+            if !mutation_allowed() {
+                let mut response = request.into_response(429, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"mutation rate limit\"}");
+            }
+            let mut body = [0u8; 7];
+            let mut used = 0;
+            while used < body.len() {
+                let count = request.read(&mut body[used..])?;
+                if count == 0 {
+                    break;
+                }
+                used += count;
+            }
+            if used != b"REBOOT".len() || &body[..used] != b"REBOOT" {
                 let mut response = request.into_response(400, Some("text/plain"), &[])?;
                 return response.write_all(b"POST body must be REBOOT");
             }
@@ -72,6 +131,311 @@ pub fn start() -> Result<RunningServer, String> {
             Ok(())
         })
         .map_err(|e| format!("register reboot route: {e}"))?;
+
+    server
+        .fn_handler("/api/wifi/status", Method::Get, {
+            let wifi = Arc::clone(&wifi);
+            move |request| {
+                #[cfg(feature = "wifi-sta")]
+                if !crate::security::authorize(
+                    request.header("Host"),
+                    request.header("Origin"),
+                    request.header("X-RustOS-Token"),
+                ) {
+                    let mut response = request.into_response(403, Some("application/json"), &[])?;
+                    return response
+                        .write_all(b"{\"error\":\"management authorization required\"}");
+                }
+                let body = match wifi.lock() {
+                    Ok(guard) => guard.status_json(),
+                    Err(_) => error_json("Wi-Fi manager lock poisoned"),
+                };
+                let mut response = request.into_response(200, Some("application/json"), &[])?;
+                response.write_all(body.as_bytes())
+            }
+        })
+        .map_err(|e| format!("register Wi-Fi status route: {e}"))?;
+
+    #[cfg(feature = "wifi-sta")]
+    server
+        .fn_handler("/api/wifi/scan", Method::Get, {
+            let wifi = Arc::clone(&wifi);
+            move |request| {
+                #[cfg(feature = "wifi-sta")]
+                if !crate::security::authorize(
+                    request.header("Host"),
+                    request.header("Origin"),
+                    request.header("X-RustOS-Token"),
+                ) {
+                    let mut response = request.into_response(403, Some("application/json"), &[])?;
+                    return response
+                        .write_all(b"{\"error\":\"management authorization required\"}");
+                }
+                if !mutation_allowed() {
+                    let mut response = request.into_response(429, Some("application/json"), &[])?;
+                    return response.write_all(b"{\"error\":\"scan rate limit\"}");
+                }
+                let body = match wifi.lock() {
+                    Ok(mut guard) => guard
+                        .scan_json()
+                        .unwrap_or_else(|e| error_json(&e.to_string())),
+                    Err(_) => error_json("Wi-Fi manager lock poisoned"),
+                };
+                let mut response = request.into_response(200, Some("application/json"), &[])?;
+                response.write_all(body.as_bytes())
+            }
+        })
+        .map_err(|e| format!("register Wi-Fi scan route: {e}"))?;
+
+    #[cfg(feature = "wifi-sta")]
+    server
+        .fn_handler("/api/wifi/connect", Method::Post, {
+            let wifi = Arc::clone(&wifi);
+            move |mut request| {
+                if !crate::security::authorize(
+                    request.header("Host"),
+                    request.header("Origin"),
+                    request.header("X-RustOS-Token"),
+                ) {
+                    let mut response = request.into_response(403, Some("application/json"), &[])?;
+                    return response
+                        .write_all(b"{\"error\":\"management authorization required\"}");
+                }
+                if request.header("Content-Type") != Some("application/json") {
+                    let mut response = request.into_response(415, Some("application/json"), &[])?;
+                    return response
+                        .write_all(b"{\"error\":\"Content-Type must be application/json\"}");
+                }
+                if !mutation_allowed() {
+                    let mut response = request.into_response(429, Some("application/json"), &[])?;
+                    return response.write_all(b"{\"error\":\"mutation rate limit\"}");
+                }
+                let mut body = [0u8; MAX_JSON_BODY + 1];
+                let mut used = 0usize;
+                loop {
+                    if used > MAX_JSON_BODY {
+                        let mut response =
+                            request.into_response(413, Some("application/json"), &[])?;
+                        return response.write_all(b"{\"error\":\"body too large\"}");
+                    }
+                    let count = request.read(&mut body[used..])?;
+                    if count == 0 {
+                        break;
+                    }
+                    used += count;
+                }
+                let payload: serde_json::Value = match serde_json::from_slice(&body[..used]) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        let mut response =
+                            request.into_response(400, Some("application/json"), &[])?;
+                        return response.write_all(b"{\"error\":\"expected a JSON object\"}");
+                    }
+                };
+                if payload.get("confirm").and_then(|v| v.as_str()) != Some("CONNECT") {
+                    let mut response = request.into_response(400, Some("application/json"), &[])?;
+                    return response.write_all(b"{\"error\":\"confirm must be CONNECT\"}");
+                }
+                let ssid = payload.get("ssid").and_then(|v| v.as_str()).unwrap_or("");
+                let password = payload
+                    .get("password")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let mode = payload
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("apsta");
+                let timeout = payload
+                    .get("timeout_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(10000)
+                    .min(30000) as u32;
+                let result = match wifi.lock() {
+                    Ok(mut guard) => guard.connect_client(ssid, password, mode, timeout, true),
+                    Err(_) => Err(crate::wifi::anyhow_free::Error::Static(
+                        "Wi-Fi manager lock poisoned",
+                    )),
+                };
+                match result {
+                    Ok(body) => {
+                        let mut response =
+                            request.into_response(200, Some("application/json"), &[])?;
+                        response.write_all(body.as_bytes())
+                    }
+                    Err(error) => {
+                        let mut response =
+                            request.into_response(400, Some("application/json"), &[])?;
+                        response.write_all(error_json(&error.to_string()).as_bytes())
+                    }
+                }
+            }
+        })
+        .map_err(|e| format!("register Wi-Fi connect route: {e}"))?;
+
+    #[cfg(feature = "wifi-sta")]
+    server
+        .fn_handler("/api/wifi/clear", Method::Post, {
+            let wifi = Arc::clone(&wifi);
+            move |mut request| {
+                if !crate::security::authorize(
+                    request.header("Host"),
+                    request.header("Origin"),
+                    request.header("X-RustOS-Token"),
+                ) {
+                    let mut response = request.into_response(403, Some("application/json"), &[])?;
+                    return response
+                        .write_all(b"{\"error\":\"management authorization required\"}");
+                }
+                if !mutation_allowed() {
+                    let mut response = request.into_response(429, Some("application/json"), &[])?;
+                    return response.write_all(b"{\"error\":\"mutation rate limit\"}");
+                }
+                let mut body = [0u8; 6];
+                let mut used = 0;
+                while used < body.len() {
+                    let count = request.read(&mut body[used..])?;
+                    if count == 0 {
+                        break;
+                    }
+                    used += count;
+                }
+                if used != b"CLEAR".len() || &body[..used] != b"CLEAR" {
+                    let mut response = request.into_response(400, Some("text/plain"), &[])?;
+                    return response.write_all(b"POST body must be CLEAR");
+                }
+                let body = match wifi.lock() {
+                    Ok(mut guard) => match guard.clear_saved_credentials() {
+                        Ok(()) => "{\"status\":\"cleared\",\"mode\":\"AP\"}".to_owned(),
+                        Err(e) => error_json(&e.to_string()),
+                    },
+                    Err(_) => error_json("Wi-Fi manager lock poisoned"),
+                };
+                let mut response = request.into_response(200, Some("application/json"), &[])?;
+                response.write_all(body.as_bytes())
+            }
+        })
+        .map_err(|e| format!("register Wi-Fi clear route: {e}"))?;
+
+    #[cfg(feature = "device-probe")]
+    server
+        .fn_handler("/api/device", Method::Get, |request| {
+            if !crate::security::authorize(
+                request.header("Host"),
+                request.header("Origin"),
+                request.header("X-RustOS-Token"),
+            ) {
+                let mut response = request.into_response(403, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"management authorization required\"}");
+            }
+            let body = crate::device_probe::report_json();
+            let mut response = request.into_response(200, Some("application/json"), &[])?;
+            response.write_all(body.as_bytes())
+        })
+        .map_err(|e| format!("register device probe route: {e}"))?;
+
+    #[cfg(feature = "ble")]
+    server
+        .fn_handler("/api/bt/status", Method::Get, |request| {
+            let body = crate::bt::status_json();
+            let mut response = request.into_response(200, Some("application/json"), &[])?;
+            response.write_all(body.as_bytes())
+        })
+        .map_err(|e| format!("register BT status route: {e}"))?;
+
+    #[cfg(feature = "ble")]
+    server
+        .fn_handler("/api/bt/scan", Method::Post, |request| {
+            let body = crate::bt::scan_json().unwrap_or_else(|e| error_json(e));
+            let mut response = request.into_response(503, Some("application/json"), &[])?;
+            response.write_all(body.as_bytes())
+        })
+        .map_err(|e| format!("register BT scan route: {e}"))?;
+
+    #[cfg(feature = "ble")]
+    server
+        .fn_handler("/api/bt/advertise", Method::Post, |request| {
+            let body = crate::bt::advertise()
+                .map(|_| "{\"status\":\"unavailable\"}".to_owned())
+                .unwrap_or_else(|e| error_json(e));
+            let mut response = request.into_response(503, Some("application/json"), &[])?;
+            response.write_all(body.as_bytes())
+        })
+        .map_err(|e| format!("register BT advertise route: {e}"))?;
+
+    #[cfg(feature = "terminal")]
+    server
+        .fn_handler("/api/term", Method::Post, {
+            let wifi = Arc::clone(&wifi);
+            move |mut request| {
+                if !crate::security::authorize(
+                    request.header("Host"),
+                    request.header("Origin"),
+                    request.header("X-RustOS-Token"),
+                ) {
+                    let mut response = request.into_response(403, Some("application/json"), &[])?;
+                    return response
+                        .write_all(b"{\"error\":\"management authorization required\"}");
+                }
+                if !mutation_allowed() {
+                    let mut response = request.into_response(429, Some("application/json"), &[])?;
+                    return response.write_all(b"{\"error\":\"terminal rate limit\"}");
+                }
+                let mut body = [0u8; 129];
+                let mut used = 0usize;
+                loop {
+                    if used == body.len() {
+                        let mut response =
+                            request.into_response(413, Some("application/json"), &[])?;
+                        return response.write_all(b"{\"error\":\"command too large\"}");
+                    }
+                    let count = request.read(&mut body[used..])?;
+                    if count == 0 {
+                        break;
+                    }
+                    used += count;
+                }
+                if used == 0 || used > 128 {
+                    let mut response = request.into_response(400, Some("application/json"), &[])?;
+                    return response.write_all(b"{\"error\":\"command must be 1..128 bytes\"}");
+                }
+                let command = match core::str::from_utf8(&body[..used]) {
+                    Ok(line) => line,
+                    Err(_) => {
+                        let mut response =
+                            request.into_response(400, Some("application/json"), &[])?;
+                        return response.write_all(b"{\"error\":\"command must be UTF-8\"}");
+                    }
+                };
+                let output = match (wifi.lock(), crate::terminal::TERMINAL.lock()) {
+                    (Ok(wifi), Ok(mut terminal)) => terminal.execute(command, &wifi),
+                    _ => "ERR terminal or Wi-Fi lock poisoned".to_owned(),
+                };
+                let body = serde_json::json!({"output": output}).to_string();
+                let mut response = request.into_response(200, Some("application/json"), &[])?;
+                response.write_all(body.as_bytes())
+            }
+        })
+        .map_err(|e| format!("register terminal route: {e}"))?;
+
+    #[cfg(feature = "terminal")]
+    server
+        .fn_handler("/api/term/history", Method::Get, |request| {
+            if !crate::security::authorize(
+                request.header("Host"),
+                request.header("Origin"),
+                request.header("X-RustOS-Token"),
+            ) {
+                let mut response = request.into_response(403, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"management authorization required\"}");
+            }
+            let body = match crate::terminal::TERMINAL.lock() {
+                Ok(terminal) => terminal.history_json(),
+                Err(_) => error_json("terminal lock poisoned"),
+            };
+            let mut response = request.into_response(200, Some("application/json"), &[])?;
+            response.write_all(body.as_bytes())
+        })
+        .map_err(|e| format!("register terminal history route: {e}"))?;
 
     server
         .fn_handler("/health", Method::Get, |request| {

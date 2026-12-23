@@ -1,14 +1,25 @@
 #![no_main]
 
+#[cfg(feature = "ble")]
+mod bt;
 mod config;
+#[cfg(feature = "device-probe")]
+mod device_probe;
+mod security;
 mod sys_stats;
+#[cfg(feature = "terminal")]
+mod terminal;
 mod web_server;
 mod web_ui;
 mod wifi;
 
 use esp_idf_svc::log::EspLogger;
 use log::{error, info, LevelFilter};
-use std::{thread, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
 
 extern "C" {
     #[link_name = "esp_rom_printf"]
@@ -43,6 +54,15 @@ pub extern "C" fn app_main() {
     std::panic::set_hook(Box::new(panic_hook));
     EspLogger::initialize_default();
     log::set_max_level(LevelFilter::Info);
+    match security::initialize() {
+        Ok(Some(token)) => println!("[SECURITY] management token (UART only): {token}"),
+        Ok(None) => println!(
+            "[SECURITY] management mutations disabled: configure RUSTOS_AP_PASSWORD at build time"
+        ),
+        Err(error) => {
+            error!("Management security initialization failed: {error}");
+        }
+    }
     info!("Starting Rust-OS; ESP-IDF entrypoint reached");
     firmware_main();
 }
@@ -87,7 +107,7 @@ fn firmware_main() -> ! {
     rom_banner(b"[4/5] Wi-Fi AP\r\n\0");
     println!("[4/5] Wi-Fi AP");
     info!("[4/5] Starting Wi-Fi AP (driver retries internally)");
-    let _wifi = match wifi::start_ap() {
+    let wifi = match wifi::start_ap() {
         Ok(wifi) => wifi,
         Err(e) => {
             error!("Wi-Fi AP failed after retries: {e}");
@@ -97,6 +117,7 @@ fn firmware_main() -> ! {
             }
         }
     };
+    let wifi = Arc::new(Mutex::new(wifi));
     sys_stats::mark_started();
     info!("AP active: SSID={} IP={}", config::AP_SSID, config::AP_IPV4);
     println!(
@@ -111,7 +132,7 @@ fn firmware_main() -> ! {
     let mut server = None;
     for attempt in 1..=3 {
         info!("Starting HTTP server (attempt {attempt}/3)");
-        match web_server::start() {
+        match web_server::start(Arc::clone(&wifi)) {
             Ok(running) => {
                 server = Some(running);
                 break;
