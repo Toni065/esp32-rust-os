@@ -1,12 +1,141 @@
 pub const INDEX_HTML: &str = r##"<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0f1115"><title>Rust-OS · ESP32</title>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f1115">
+<title>Rust-OS · ESP32</title>
 <style>
-:root{color-scheme:dark;--bg:#0f1115;--panel:#171b22;--line:#29313c;--cyan:#00e5ff;--muted:#92a0ae;--green:#66e3a4}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% -15%,#103039 0,transparent 45%),var(--bg);color:#edf5fa;font:15px system-ui,sans-serif}.wrap{max-width:980px;margin:auto;padding:28px 18px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border:1px solid #176b78;border-radius:13px;display:grid;place-items:center;color:var(--cyan);font-weight:800;font-family:monospace}.eyebrow{color:var(--cyan);font:12px monospace;letter-spacing:.16em;text-transform:uppercase}h1{font-size:23px;margin:2px 0}p{color:var(--muted);margin:5px 0}.badge{border:1px solid #245441;border-radius:99px;padding:8px 12px;color:var(--green);font:12px monospace}.hero{margin:25px 0 18px;padding:21px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(120deg,#141d24,#151920);display:flex;justify-content:space-between;align-items:center;gap:14px}.hero strong{font:22px monospace}.hero small{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{border:1px solid var(--line);border-radius:15px;background:var(--panel);padding:18px;min-height:118px}.label{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.12em}.value{margin-top:14px;font:24px ui-monospace,monospace;overflow-wrap:anywhere}.unit{font-size:13px;color:var(--muted)}.footer{margin-top:20px;padding:15px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}.dot{display:inline-block;width:8px;height:8px;background:var(--green);border-radius:50%;margin-right:7px;box-shadow:0 0 10px #66e3a4}.error{color:#ff8e8e}@media(max-width:560px){.grid{grid-template-columns:1fr}.hero{align-items:flex-start;flex-direction:column}.value{font-size:21px}}
-</style></head><body><main class="wrap"><header class="top"><div class="brand"><div class="mark">R</div><div><div class="eyebrow">Embedded system / local</div><h1>Rust-OS <span style="color:#92a0ae;font-weight:400">· ESP32</span></h1></div></div><div class="badge"><span class="dot"></span>ACCESS POINT</div></header>
-<section class="hero"><div><div class="eyebrow">Network ready</div><p>Connect to the device setup network</p></div><div><strong>ESP32-RustOS</strong><br><small>http://192.168.4.1</small></div></section>
-<section class="grid"><article class="card"><div class="label">Uptime</div><div id="uptime" class="value">--:--:--</div></article><article class="card"><div class="label">Free heap</div><div id="heap" class="value">—</div></article><article class="card"><div class="label">Minimum free heap</div><div id="minheap" class="value">—</div></article><article class="card"><div class="label">Chip</div><div id="chip" class="value">ESP32</div></article><article class="card"><div class="label">Access point</div><div id="ssid" class="value">ESP32-RustOS</div></article><article class="card"><div class="label">Device address</div><div class="value">192.168.4.1</div></article><article class="card"><div class="label">Connected clients</div><div id="clients" class="value">—</div></article></section>
-<div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button id="refresh" style="padding:10px 14px;border:1px solid #176b78;border-radius:10px;background:#12242a;color:#00e5ff;font:13px monospace">Refresh now</button><button id="reboot" style="padding:10px 14px;border:1px solid #653b42;border-radius:10px;background:#26181c;color:#ff9c9c;font:13px monospace">Reboot device</button></div>
-<div id="status" class="footer">Refreshing system stats every 2 seconds…</div></main><script>
-const fmt=n=>{n=Number(n)||0;return n>=1048576?(n/1048576).toFixed(2)+' MiB':(n/1024).toFixed(1)+' KiB'};
-async function refresh(){try{const r=await fetch('/api/stats',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();document.querySelector('#uptime').textContent=s.uptime;document.querySelector('#heap').innerHTML=fmt(s.free_heap_bytes)+' <span class="unit">free</span>';document.querySelector('#minheap').innerHTML=fmt(s.min_free_heap_bytes)+' <span class="unit">watermark</span>';document.querySelector('#chip').textContent='ESP32 · rev '+s.chip_revision+' · '+s.cores+' cores';document.querySelector('#ssid').textContent=s.ap_ssid;document.querySelector('#clients').textContent=s.ap_clients+' connected';document.querySelector('#status').textContent='Live · updated '+new Date().toLocaleTimeString()}catch(e){document.querySelector('#status').innerHTML='<span class="error">Stats unavailable: '+e.message+'</span>'}}document.querySelector('#refresh').onclick=refresh;document.querySelector('#reboot').onclick=async()=>{if(!confirm('Reboot the ESP32 now?'))return;try{const r=await fetch('/api/reboot',{method:'POST',headers:{'Content-Type':'text/plain'},body:'REBOOT'});if(!r.ok)throw Error('HTTP '+r.status);document.querySelector('#status').textContent='Reboot accepted; reconnect after restart.'}catch(e){document.querySelector('#status').textContent='Reboot request failed: '+e.message}};refresh();setInterval(refresh,2000);
-</script></body></html>"##;
+:root{color-scheme:dark;--bg:#0f1115;--panel:#171b22;--line:#29313c;--cyan:#00e5ff;--muted:#92a0ae;--green:#66e3a4}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% -15%,#103039 0,transparent 45%),var(--bg);color:#edf5fa;font:15px system-ui,sans-serif}.wrap{max-width:980px;margin:auto;padding:24px 16px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border:1px solid #176b78;border-radius:13px;display:grid;place-items:center;color:var(--cyan);font-weight:800;font-family:monospace}.eyebrow{color:var(--cyan);font:12px monospace;letter-spacing:.16em;text-transform:uppercase}h1{font-size:23px;margin:2px 0}p{color:var(--muted);margin:7px 0}.badge{border:1px solid #245441;border-radius:99px;padding:8px 12px;color:var(--green);font:12px monospace}.hero{margin:20px 0 14px;padding:18px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(120deg,#141d24,#151920);display:flex;justify-content:space-between;align-items:center;gap:14px}.hero strong{font:20px monospace}.hero small{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.card{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:16px;margin:12px 0}.label{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.12em}.value{margin-top:12px;font:22px ui-monospace,monospace;overflow-wrap:anywhere}.unit{font-size:13px;color:var(--muted)}.footer{margin-top:18px;padding:12px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}.dot{display:inline-block;width:8px;height:8px;background:var(--green);border-radius:50%;margin-right:7px}.error{color:#ff8e8e}.tabs{display:flex;gap:7px;overflow:auto;margin:18px 0}.tabs button,button{padding:10px 13px;border:1px solid #176b78;border-radius:9px;background:#12242a;color:#00e5ff;font:13px monospace;cursor:pointer}.tabs button.active{background:#16404a}.field{width:100%;padding:10px;background:#0f1115;border:1px solid var(--line);border-radius:8px;color:#edf5fa}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.row>*{flex:1;min-width:130px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:330px;overflow:auto;background:#0b0d11;border:1px solid var(--line);padding:12px;border-radius:8px;color:#bcecf0}label{display:block;color:var(--muted);font-size:12px;margin:8px 0 4px}@media(max-width:560px){.grid{grid-template-columns:1fr}.hero{align-items:flex-start;flex-direction:column}.value{font-size:20px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header class="top"><div class="brand"><div class="mark">R</div><div><div class="eyebrow">Embedded system / local</div><h1>Rust-OS · ESP32</h1></div></div><div class="badge"><span class="dot"></span>LOCAL DEVICE</div></header>
+<section class="hero"><div><div class="eyebrow">Network ready</div><p>Use only on the trusted device setup network.</p></div><div><strong>ESP32-RustOS</strong><br><small>http://192.168.4.1</small></div></section>
+<section class="card"><div class="label">UART pairing token</div><p>Enter the current boot token printed on UART. It is kept in this browser tab session only.</p><div class="row"><input id="token" class="field" type="password" autocomplete="off" placeholder="Per-boot X-RustOS-Token"><button id="saveToken" type="button">Use for this session</button><button id="clearToken" type="button">Forget</button></div><div id="authMessage" class="footer">Management calls require a valid token and the AP origin.</div></section>
+<nav class="tabs" aria-label="Sections"><button class="tab active" data-page="dashboard">Dashboard</button><button class="tab" data-page="wifi">Wi-Fi</button><button class="tab" data-page="terminal">Terminal</button><button class="tab" data-page="device">Device Probe</button><button class="tab" data-page="bt">BT Status</button></nav>
+<section id="dashboard" class="page"><div class="grid"><article class="card"><div class="label">Uptime</div><div id="uptime" class="value">—</div></article><article class="card"><div class="label">Free heap</div><div id="heap" class="value">—</div></article><article class="card"><div class="label">Minimum free heap</div><div id="minheap" class="value">—</div></article><article class="card"><div class="label">Chip</div><div id="chip" class="value">ESP32</div></article><article class="card"><div class="label">Access point</div><div id="ssid" class="value">ESP32-RustOS</div></article><article class="card"><div class="label">Connected clients</div><div id="clients" class="value">—</div></article></div><div class="row"><button id="refresh">Refresh stats</button><button id="reboot">Reboot device</button></div><div id="status" class="footer">Loading system stats…</div></section>
+<section id="wifi" class="page" hidden><article class="card"><div class="label">Wi-Fi status</div><button id="wifiStatus">Refresh status</button><pre id="wifiStatusOut">Status requires wifi-sta build and session token.</pre></article><article class="card"><div class="label">Scan networks</div><button id="wifiScan">Scan (bounded)</button><pre id="wifiScanOut">No scan requested.</pre></article><article class="card"><div class="label">Connect STA / APSTA</div><p>Connecting requires explicit confirmation. APSTA keeps setup access available.</p><form id="wifiForm"><label for="ssidInput">SSID</label><input id="ssidInput" class="field" maxlength="32" required><label for="passwordInput">Wi-Fi password</label><input id="passwordInput" class="field" type="password" maxlength="63" autocomplete="new-password"><div class="row"><button type="submit">Connect</button><button id="wifiClear" type="button">Clear saved credentials</button></div></form><pre id="wifiConnectOut">Not connected.</pre></article></section>
+<section id="terminal" class="page" hidden><article class="card"><div class="label">Allowlisted terminal · no arbitrary shell</div><pre id="termOut">Enter a permitted command below.</pre><form id="termForm" class="row"><input id="termInput" class="field" maxlength="128" autocomplete="off" placeholder="help, status, heap, wifi, netif, gpio, bt, reboot confirm"><button>Send</button></form><button id="termHistory">Load command history</button><pre id="termHistoryOut">History not loaded.</pre></article></section>
+<section id="device" class="page" hidden><article class="card"><div class="label">Read-only device probe</div><button id="deviceRefresh">Load device diagnostics</button><pre id="deviceOut">Feature-gated endpoint.</pre></article></section>
+<section id="bt" class="page" hidden><article class="card"><div class="label">Bluetooth status</div><button id="btRefresh">Refresh BT status</button><pre id="btOut">BLE remains preflight-only; no host is started.</pre></article></section>
+</main>
+<script>
+'use strict';
+const $=selector=>document.querySelector(selector);
+const tokenKey='rustos-session-token';
+$('#token').value=sessionStorage.getItem(tokenKey)||'';
+
+function requestHeaders(extra={}){
+  const headers=new Headers(extra);
+  const token=sessionStorage.getItem(tokenKey);
+  if(token)headers.set('X-RustOS-Token',token);
+  return headers;
+}
+
+function explainStatus(status){
+  return ({401:'Unauthorized: enter the current UART boot token.',403:'Forbidden: token missing/invalid or request is not from the AP origin.',413:'Request body exceeds the endpoint limit.',415:'Unsupported media type; use application/json.',429:'Rate limited; wait for the cooldown before retrying.',503:'Service unavailable; BLE is preflight-only or a feature is unavailable.'})[status]||('HTTP '+status);
+}
+
+async function request(url,options={}){
+  const response=await fetch(url,{cache:'no-store',...options,headers:requestHeaders(options.headers||{})});
+  const text=await response.text();
+  let data;
+  try{data=JSON.parse(text)}catch(_){data={error:text||'Non-JSON response'}}
+  if(!response.ok)throw Error(explainStatus(response.status)+(data.error?': '+data.error:''));
+  return data;
+}
+
+function show(selector,value){$(selector).textContent=String(value)}
+function showJson(selector,value){show(selector,JSON.stringify(value,null,2))}
+function showError(selector,error){show(selector,error.message)}
+function formatBytes(value){const bytes=Number(value)||0;return bytes>=1048576?(bytes/1048576).toFixed(2)+' MiB':(bytes/1024).toFixed(1)+' KiB'}
+
+$('#saveToken').onclick=()=>{
+  const token=$('#token').value.trim();
+  sessionStorage.setItem(tokenKey,token);
+  $('#authMessage').textContent=token?'Token saved for this browser tab session only.':'No token entered.';
+};
+$('#clearToken').onclick=()=>{
+  sessionStorage.removeItem(tokenKey);
+  $('#token').value='';
+  $('#authMessage').textContent='Session token forgotten.';
+};
+
+document.querySelectorAll('.tab').forEach(button=>button.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('active'));
+  button.classList.add('active');
+  document.querySelectorAll('.page').forEach(page=>page.hidden=true);
+  $('#'+button.dataset.page).hidden=false;
+});
+
+async function refresh(){
+  try{
+    const stats=await request('/api/stats');
+    show('#uptime',stats.uptime);
+    show('#heap',formatBytes(stats.free_heap_bytes)+' free');
+    show('#minheap',formatBytes(stats.min_free_heap_bytes)+' watermark');
+    show('#chip','ESP32 · rev '+stats.chip_revision+' · '+stats.cores+' cores');
+    show('#ssid',stats.ap_ssid);
+    show('#clients',stats.ap_clients+' connected');
+    show('#status','Live · updated '+new Date().toLocaleTimeString());
+  }catch(error){showError('#status',error)}
+}
+
+$('#refresh').onclick=refresh;
+$('#reboot').onclick=async()=>{
+  if(!confirm('Reboot the ESP32 now?'))return;
+  try{
+    await request('/api/reboot',{method:'POST',headers:{'Content-Type':'text/plain'},body:'REBOOT'});
+    show('#status','Reboot accepted; reconnect after restart.');
+  }catch(error){show('#status','Reboot failed: '+error.message)}
+};
+
+$('#wifiStatus').onclick=async()=>{
+  try{showJson('#wifiStatusOut',await request('/api/wifi/status'))}catch(error){showError('#wifiStatusOut',error)}
+};
+$('#wifiScan').onclick=async()=>{
+  try{showJson('#wifiScanOut',await request('/api/wifi/scan'))}catch(error){showError('#wifiScanOut',error)}
+};
+$('#wifiForm').onsubmit=async event=>{
+  event.preventDefault();
+  if(!confirm('Connect using these credentials? Confirm action: CONNECT'))return;
+  const payload=JSON.stringify({ssid:$('#ssidInput').value,password:$('#passwordInput').value,mode:'apsta',timeout_ms:10000,confirm:'CONNECT'});
+  if(new TextEncoder().encode(payload).length>256){show('#wifiConnectOut','Request exceeds the 256-byte API body limit.');return}
+  try{
+    showJson('#wifiConnectOut',await request('/api/wifi/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:payload}));
+    $('#passwordInput').value='';
+  }catch(error){showError('#wifiConnectOut',error)}
+};
+$('#wifiClear').onclick=async()=>{
+  if(!confirm('Forget saved STA credentials?'))return;
+  try{showJson('#wifiConnectOut',await request('/api/wifi/clear',{method:'POST',headers:{'Content-Type':'text/plain'},body:'CLEAR'}))}catch(error){showError('#wifiConnectOut',error)}
+};
+
+$('#termForm').onsubmit=async event=>{
+  event.preventDefault();
+  const command=$('#termInput').value;
+  if(!command)return;
+  $('#termInput').value='';
+  try{
+    const result=await request('/api/term',{method:'POST',headers:{'Content-Type':'text/plain'},body:command});
+    $('#termOut').textContent+='\n> '+command+'\n'+(result.output||JSON.stringify(result));
+    $('#termOut').scrollTop=$('#termOut').scrollHeight;
+  }catch(error){$('#termOut').textContent+='\n'+error.message}
+};
+$('#termHistory').onclick=async()=>{
+  try{showJson('#termHistoryOut',await request('/api/term/history'))}catch(error){showError('#termHistoryOut',error)}
+};
+$('#deviceRefresh').onclick=async()=>{
+  try{showJson('#deviceOut',await request('/api/device'))}catch(error){showError('#deviceOut',error)}
+};
+$('#btRefresh').onclick=async()=>{
+  try{showJson('#btOut',await request('/api/bt/status'))}catch(error){showError('#btOut',error)}
+};
+
+refresh();
+setInterval(refresh,3000);
+</script>
+</body>
+</html>"##;
