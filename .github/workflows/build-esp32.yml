@@ -226,24 +226,6 @@ jobs:
           sha256sum -c rust-os-mvp.elf.sha256
           python3 -m esptool --chip esp32 image_info "$APP_BIN" | tee rust-os-mvp-app.image-info.txt
 
-      - name: Compile opt-in feature set
-        shell: bash
-        env:
-          # Compile-only sentinel; this is never used to produce or flash an image.
-          RUSTOS_AP_PASSWORD: ci-only-not-a-device-credential
-        run: |
-          set -euo pipefail
-          . /home/esp/export-esp.sh
-          export ESP_IDF_VERSION=v5.2.2
-          export RUSTUP_HOME=/home/esp/.rustup
-          export CARGO_HOME=/home/esp/.cargo
-          export ESP_IDF_GLOB_PARTITIONS_BASE="$GITHUB_WORKSPACE"
-          export ESP_IDF_GLOB_PARTITIONS_CSV=partitions.csv
-          unset CARGO_BUILD_TARGET
-          cargo +esp check --locked --target xtensa-esp32-espidf \
-            -Zbuild-std=std,panic_abort \
-            --features wifi-sta,terminal,device-probe,ble
-
       - name: Upload verified release artifacts and forensic evidence
         uses: actions/upload-artifact@v4
         with:
@@ -265,18 +247,201 @@ jobs:
             native-libespidf-app-main.txt
             dependency-features.txt
 
-      - name: Clean generated workspace artifacts after export
-        if: success()
+      - name: Build opt-in Phase 2 test firmware ELF
+        shell: bash
+        env:
+          # Public CI-only sentinel. This test artifact must never be deployed.
+          RUSTOS_AP_PASSWORD: ci-only-not-a-device-credential
+        run: |
+          set -euo pipefail
+          . /home/esp/export-esp.sh
+          export ESP_IDF_VERSION=v5.2.2
+          export RUSTUP_HOME=/home/esp/.rustup
+          export CARGO_HOME=/home/esp/.cargo
+          export ESP_IDF_GLOB_PARTITIONS_BASE="$GITHUB_WORKSPACE"
+          export ESP_IDF_GLOB_PARTITIONS_CSV=partitions.csv
+          unset CARGO_BUILD_TARGET
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-phase2"
+          cargo +esp tree --locked -e features -i esp-idf-sys | tee dependency-features-phase2.txt
+          if grep -q 'feature "binstart"' dependency-features-phase2.txt; then
+            echo "binstart must remain disabled in the Phase 2 test firmware" >&2
+            exit 1
+          fi
+          cargo +esp build --release --locked --target xtensa-esp32-espidf \
+            -Zbuild-std=std,panic_abort \
+            --features wifi-sta,terminal,device-probe,ble
+          ELF="$GITHUB_WORKSPACE/target-phase2/xtensa-esp32-espidf/release/rust-os-mvp"
+          test -s "$ELF"
+          NM="${XTENSA_ELF_PATH:-}/bin/xtensa-esp32-elf-nm"
+          command -v "$NM" >/dev/null 2>&1 || NM=$(command -v xtensa-esp32-elf-nm)
+          "$NM" -g --defined-only "$ELF" | tee rust-os-mvp-phase2.nm.txt
+          APP_MAIN_COUNT=$(awk '$2 == "T" && $3 == "app_main" { n++ } END { print n+0 }' rust-os-mvp-phase2.nm.txt)
+          if [ "$APP_MAIN_COUNT" -ne 1 ]; then
+            echo "Expected exactly one strong global app_main in Phase 2 ELF" >&2
+            exit 1
+          fi
+          ELF_SHA256=$(sha256sum "$ELF" | awk '{print $1}')
+          printf '%s  %s\n' "$ELF_SHA256" "target-phase2/xtensa-esp32-espidf/release/rust-os-mvp" > rust-os-mvp-phase2.elf.sha256
+          echo "Built opt-in Phase 2 ELF with CI-only sentinel; artifact is not for production." | tee PHASE2_TEST_ONLY.txt
+
+      - name: Merge Phase 2 test image from its Rust ELF
         shell: bash
         run: |
           set -euo pipefail
+          . /home/esp/export-esp.sh
+          export ESP_IDF_GLOB_PARTITIONS_BASE="$GITHUB_WORKSPACE"
+          export ESP_IDF_GLOB_PARTITIONS_CSV=partitions.csv
+          python3 -m pip install --break-system-packages --disable-pip-version-check --quiet esptool==4.7.0
+          PHASE2_DIR="$GITHUB_WORKSPACE/phase2-output"
+          mkdir -p "$PHASE2_DIR"
+          ELF="$GITHUB_WORKSPACE/target-phase2/xtensa-esp32-espidf/release/rust-os-mvp"
+          APP_BIN="$PHASE2_DIR/rust-os-mvp-phase2-app.bin"
+          OUT_BIN="$PHASE2_DIR/esp32_rustos_phase2_test.bin"
+          python3 -m esptool --chip esp32 elf2image \
+            --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            --output "$APP_BIN" "$ELF"
+          test -s "$APP_BIN"
+          python3 - "$APP_BIN" <<'PY'
+          import pathlib, sys
+          app = pathlib.Path(sys.argv[1]).read_bytes()
+          if not app or app[0] != 0xE9:
+              raise SystemExit("Phase 2 ELF conversion did not produce ESP image magic 0xE9")
+          if b"[Rust-OS] app_main entered" not in app:
+              raise SystemExit("Phase 2 app image is missing the app_main ROM marker")
+          PY
+
+          mapfile -t manifests < <(find "$GITHUB_WORKSPACE/target-phase2/xtensa-esp32-espidf/release/build" -type f -name flasher_args.json -print)
+          if [ "${#manifests[@]}" -ne 1 ]; then
+            printf 'Expected one ESP-IDF flasher_args.json for Phase 2 build, found %s\n' "${#manifests[@]}" >&2
+            printf '%s\n' "${manifests[@]}" >&2
+            exit 1
+          fi
+          python3 - "${manifests[0]}" "$APP_BIN" "$OUT_BIN" "$GITHUB_WORKSPACE/partitions.csv" <<'PYMERGE'
+          import csv, hashlib, json, pathlib, subprocess, sys
+          manifest_path, app_path, output_path, csv_path = map(pathlib.Path, sys.argv[1:])
+          manifest = json.loads(manifest_path.read_text())
+          normalized = {int(k, 0): v for k, v in manifest.get("flash_files", {}).items()}
+          for required in (0x1000, 0x8000, 0x20000):
+              if required not in normalized:
+                  raise SystemExit(f"Phase 2 flasher manifest missing required offset {required:#x}")
+          rows = list(csv.reader(csv_path.open()))
+          ota0 = next((row for row in rows if row and row[0].strip() == "ota_0"), None)
+          if ota0 is None or int(ota0[3].strip(), 0) != 0x20000:
+              raise SystemExit("partitions.csv must place ota_0 at 0x20000")
+          if len(app_path.read_bytes()) > int(ota0[4].strip(), 0):
+              raise SystemExit("Phase 2 app image exceeds ota_0 partition size")
+
+          def artifact(offset, label):
+              path = manifest_path.parent / normalized[offset]
+              if not path.is_file():
+                  raise SystemExit(f"Missing Phase 2 {label}: {path}")
+              return path
+
+          table = artifact(0x8000, "partition table").read_bytes()
+          binary_rows = []
+          for position in range(0, len(table) - 31, 32):
+              magic = int.from_bytes(table[position:position + 2], "little")
+              if magic in (0xFFFF, 0xEBEB):
+                  break
+              if magic != 0x50AA:
+                  raise SystemExit(f"Bad Phase 2 partition entry magic at {position:#x}")
+              offset = int.from_bytes(table[position + 4:position + 8], "little")
+              size = int.from_bytes(table[position + 8:position + 12], "little")
+              label = table[position + 12:position + 28].split(b"\0", 1)[0].decode("ascii")
+              binary_rows.append((label, offset, size))
+          csv_rows = [
+              (row[0].strip(), int(row[3].strip(), 0), int(row[4].strip(), 0))
+              for row in rows
+              if row and len(row) >= 5 and row[0].strip() and not row[0].strip().startswith("#")
+          ]
+          if sorted(binary_rows) != sorted(csv_rows):
+              raise SystemExit("Phase 2 partition-table binary differs from partitions.csv")
+
+          app = app_path.read_bytes()
+          args = [
+              sys.executable, "-m", "esptool", "--chip", "esp32", "merge_bin",
+              "--format", "raw", "--flash_mode", "dio", "--flash_freq", "40m",
+              "--flash_size", "4MB", "-o", str(output_path),
+          ]
+          for offset, relative in sorted(normalized.items()):
+              if offset == 0x20000:
+                  image_path = app_path
+              else:
+                  image_path = manifest_path.parent / relative
+                  if not image_path.is_file():
+                      if offset == 0xE000 and pathlib.Path(relative).name == "ota_data_initial.bin":
+                          print("Phase 2 OTA initial data absent; preserve erased 0xff at 0xe000")
+                          continue
+                      raise SystemExit(f"Missing ESP-IDF component at {offset:#x}: {image_path}")
+              args.extend((hex(offset), str(image_path)))
+          subprocess.run(args, check=True)
+
+          with output_path.open("rb") as merged:
+              merged.seek(0x1000)
+              if merged.read(1) != b"\xE9":
+                  raise SystemExit("Phase 2 merged bootloader magic missing at 0x1000")
+              merged.seek(0x8000)
+              if merged.read(len(table)) != table:
+                  raise SystemExit("Phase 2 merged partition table differs from generated table")
+              merged.seek(0x20000)
+              if merged.read(len(app)) != app:
+                  raise SystemExit("Phase 2 merged app differs from Rust ELF-derived app")
+          data = output_path.read_bytes()
+          if data[0x20000] != 0xE9:
+              raise SystemExit("Phase 2 merged image missing app magic at 0x20000")
+          digest = hashlib.sha256(data).hexdigest()
+          (output_path.parent / (output_path.name + ".sha256")).write_text(
+              f"{digest}  {output_path.name}\n"
+          )
+          (output_path.parent / "rust-os-mvp-phase2-app.sha256").write_text(
+              f"{hashlib.sha256(app).hexdigest()}  {app_path.name}\n"
+          )
+          print(f"Phase 2 image verified: {len(data)} bytes; SHA256={digest}")
+          PYMERGE
+          (
+            cd "$PHASE2_DIR"
+            sha256sum -c esp32_rustos_phase2_test.bin.sha256
+            sha256sum -c rust-os-mvp-phase2-app.sha256
+          )
+          sha256sum -c rust-os-mvp-phase2.elf.sha256
+          python3 -m esptool --chip esp32 image_info "$APP_BIN" \
+            | tee "$PHASE2_DIR/rust-os-mvp-phase2-app.image-info.txt"
+
+      - name: Upload opt-in Phase 2 test artifact (not for production)
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-rustos-phase2-bin
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            phase2-output/esp32_rustos_phase2_test.bin
+            phase2-output/esp32_rustos_phase2_test.bin.sha256
+            phase2-output/rust-os-mvp-phase2-app.bin
+            phase2-output/rust-os-mvp-phase2-app.sha256
+            phase2-output/rust-os-mvp-phase2-app.image-info.txt
+            target-phase2/xtensa-esp32-espidf/release/rust-os-mvp
+            rust-os-mvp-phase2.elf.sha256
+            rust-os-mvp-phase2.nm.txt
+            dependency-features-phase2.txt
+            PHASE2_TEST_ONLY.txt
+
+      - name: Clean generated workspace artifacts after export
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE must be set}"
           # Remove workspace build outputs only; preserve image-owned Rust and Cargo toolchains.
-          rm -rf "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/.embuild"
+          rm -rf "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/target-phase2" \
+            "$GITHUB_WORKSPACE/.embuild" "$GITHUB_WORKSPACE/phase2-output"
           rm -f "$GITHUB_WORKSPACE"/esp32_rustos_full.bin* \
             "$GITHUB_WORKSPACE"/rust-os-mvp-app.bin \
             "$GITHUB_WORKSPACE"/rust-os-mvp-app.sha256 \
             "$GITHUB_WORKSPACE"/rust-os-mvp.elf.sha256 \
             "$GITHUB_WORKSPACE"/rust-os-mvp.*.txt \
             "$GITHUB_WORKSPACE"/native-libespidf-app-main.txt \
-            "$GITHUB_WORKSPACE"/dependency-features.txt
+            "$GITHUB_WORKSPACE"/dependency-features.txt \
+            "$GITHUB_WORKSPACE"/dependency-features-phase2.txt \
+            "$GITHUB_WORKSPACE"/rust-os-mvp-phase2.* \
+            "$GITHUB_WORKSPACE"/PHASE2_TEST_ONLY.txt
           df -h "$GITHUB_WORKSPACE"

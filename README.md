@@ -12,6 +12,14 @@ These controls do not provide transport encryption: the dashboard and API use pl
 
 The terminal is not a shell. Its allowlist is read-only except for `reboot confirm`, which schedules a reboot; it does not expose arbitrary commands, GPIO writes, or bus probing. Device diagnostics are read-only and do not scan hardware buses.
 
+## Default and Phase 2 CI images
+
+CI uploads two different merged images. `esp32-rustos-mvp-bin` contains the default-feature release `esp32_rustos_full.bin`; feature-gated routes (`/api/wifi/scan`, `/api/wifi/connect`, `/api/wifi/clear`, `/api/term*`, `/api/device`, and `/api/bt/*`) are absent and return 404. The base `/api/wifi/status` endpoint remains available. `esp32-rustos-phase2-bin` contains `esp32_rustos_phase2_test.bin`, built with `wifi-sta,terminal,device-probe,ble` from its own Rust ELF and target directory. CI uses the public `RUSTOS_AP_PASSWORD=ci-only-not-a-device-credential` sentinel for this test image only. Never deploy that image; rebuild with a private password in a trusted environment.
+
+Both merged images are independently checked against the generated partition table and their own Rust ELF-derived app at `0x20000`, with bootloader/table layout validated at `0x1000` and `0x8000`. Only after the default artifact is uploaded does CI start the separate Phase 2 build, preventing its failure from discarding the default artifact. A fully successful workflow uploads both artifacts. The final `always()` cleanup removes `target`, `target-phase2`, `.embuild`, merged/test images, and temporary evidence from the job workspace—even after a failed build—and reports remaining runner disk space; it does not remove `/home/esp/.rustup` or `/home/esp/.cargo`.
+
+After all HTTP handlers register successfully, UART logs report which feature-gated route groups are active or absent. On the Phase 2 image, the Wi-Fi, terminal, and device routes require the per-boot token where applicable. BLE remains preflight-only: `/api/bt/scan` and `/api/bt/advertise` return HTTP 503; neither scan nor advertising is implemented.
+
 ## Forensic conclusion: why `app_main()` returned
 
 The boot log alone does **not** identify a linker-symbol winner: `Returned from app_main()` proves that the function selected by the ESP-IDF main task returned, but not which object supplied it. A correct image containing this repository's `app_main()` cannot return normally because it enters `firmware_main() -> !` and loops after startup errors.
@@ -57,7 +65,7 @@ CI container: `espressif/idf-rust:esp32_latest`, `--user root`, sources `/home/e
 cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
 ```
 
-The CI gate rejects `binstart`, requires exactly one strong global `app_main` in the Rust ELF, dumps linker symbol evidence, derives app image bytes from that ELF, merges those bytes at `0x20000`, checks bootloader magic at `0x1000`, and checks byte-for-byte equality between ELF-derived app and merged payload. It also compiles the opt-in feature set with a CI-only `RUSTOS_AP_PASSWORD` sentinel; that check does not create the release image. Artifact `esp32-rustos-mvp-bin` contains `esp32_rustos_full.bin`, SHA256 files, Rust app bin, ELF checksum, symbol tables, feature graph, and ESP image info. After upload succeeds, CI removes workspace build outputs and temporary evidence files, then reports remaining workspace disk space. Cleanup does not touch `/home/esp/.rustup` or `/home/esp/.cargo`. CI success and hardware boot are separate acceptance gates.
+The CI gate rejects `binstart`, requires exactly one strong global `app_main` in each Rust ELF, derives each app image from its corresponding ELF, and independently verifies its merged image and partition-table bytes. The default artifact uses `target`; the opt-in test firmware uses `target-phase2` and a CI-only WPA2 password sentinel. CI uploads `esp32-rustos-mvp-bin` and `esp32-rustos-phase2-bin` separately. After upload attempts, it cleans generated workspace files and reports disk space without touching `/home/esp/.rustup` or `/home/esp/.cargo`. CI success and hardware boot are separate acceptance gates.
 
 ## Flash runbook (115200 baud)
 
