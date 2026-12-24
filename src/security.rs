@@ -141,6 +141,12 @@ pub fn pair_cookie(session: &str) -> String {
     format!("rustos_session={session}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800")
 }
 
+pub fn clear_session() -> Result<(), &'static str> {
+    let mut stored = SESSION.lock().map_err(|_| "session lock poisoned")?;
+    *stored = None;
+    Ok(())
+}
+
 /// Public, non-secret status for pairing UX. Never includes the token or AP password.
 pub fn status_json() -> String {
     let management_enabled = !crate::config::AP_PASSWORD.is_empty();
