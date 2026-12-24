@@ -54,7 +54,11 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
     let mut server = EspHttpServer::new(&Configuration {
         http_port: crate::config::HTTP_PORT,
         stack_size: 16384,
+        max_open_sockets: 4,
+        max_sessions: 16,
+        session_timeout: Duration::from_secs(30 * 60),
         max_uri_handlers: 32,
+        lru_purge_enable: true,
         ..Default::default()
     })
     .map_err(|e| format!("HTTP server initialization: {e}"))?;
@@ -107,11 +111,69 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         .map_err(|e| format!("register security status route: {e}"))?;
 
     server
+        .fn_handler("/api/auth/pair", Method::Post, |mut request| {
+            if request.header("Content-Type") != Some("application/json")
+                && request.header("Content-Type") != Some("text/plain")
+            {
+                let mut response = request.into_response(415, Some("application/json"), &[])?;
+                return response.write_all(
+                    b"{\"error\":\"Content-Type must be application/json or text/plain\"}",
+                );
+            }
+            if !mutation_allowed() {
+                let mut response = request.into_response(429, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"pairing rate limit\"}");
+            }
+            let mut body = [0u8; 64];
+            let mut used = 0usize;
+            while used < body.len() {
+                let count = request.read(&mut body[used..])?;
+                if count == 0 {
+                    break;
+                }
+                used += count;
+            }
+            if used == 0 || used > 64 {
+                let mut response = request.into_response(413, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"pairing PIN too large\"}");
+            }
+            let pin = match core::str::from_utf8(&body[..used]) {
+                Ok(pin) => pin,
+                Err(_) => {
+                    let mut response = request.into_response(400, Some("application/json"), &[])?;
+                    return response.write_all(b"{\"error\":\"pairing PIN must be UTF-8\"}");
+                }
+            };
+            match crate::security::pair(request.header("Host"), request.header("Origin"), pin) {
+                Ok(session) => {
+                    let cookie = crate::security::pair_cookie(&session);
+                    let mut response = request.into_response(
+                        200,
+                        Some("application/json"),
+                        &[
+                            ("Cache-Control", "no-store"),
+                            ("Set-Cookie", cookie.as_str()),
+                        ],
+                    )?;
+                    response
+                        .write_all(b"{\"status\":\"paired\",\"session_cookie\":\"rustos_session\"}")
+                }
+                Err(error) => {
+                    let mut response = request.into_response(403, Some("application/json"), &[])?;
+                    response.write_all(error_json(error).as_bytes())
+                }
+            }
+        })
+        .map_err(|e| format!("register pairing route: {e}"))?;
+
+    server
         .fn_handler("/api/reboot", Method::Post, |mut request| {
-            if !crate::security::authorize(
+            if !crate::security::authorize_with_session(
                 request.header("Host"),
                 request.header("Origin"),
                 request.header("X-RustOS-Token"),
+                request.header("X-RustOS-Session"),
+                request.header("Cookie"),
             ) {
                 let mut response = request.into_response(403, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"management authorization required\"}");
@@ -149,16 +211,6 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         .fn_handler("/api/wifi/status", Method::Get, {
             let wifi = Arc::clone(&wifi);
             move |request| {
-                #[cfg(feature = "wifi-sta")]
-                if !crate::security::authorize(
-                    request.header("Host"),
-                    request.header("Origin"),
-                    request.header("X-RustOS-Token"),
-                ) {
-                    let mut response = request.into_response(403, Some("application/json"), &[])?;
-                    return response
-                        .write_all(b"{\"error\":\"management authorization required\"}");
-                }
                 let body = match wifi.lock() {
                     Ok(guard) => guard.status_json(),
                     Err(_) => error_json("Wi-Fi manager lock poisoned"),
@@ -175,10 +227,12 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
             let wifi = Arc::clone(&wifi);
             move |request| {
                 #[cfg(feature = "wifi-sta")]
-                if !crate::security::authorize(
+                if !crate::security::authorize_with_session(
                     request.header("Host"),
                     request.header("Origin"),
                     request.header("X-RustOS-Token"),
+                    request.header("X-RustOS-Session"),
+                    request.header("Cookie"),
                 ) {
                     let mut response = request.into_response(403, Some("application/json"), &[])?;
                     return response
@@ -205,10 +259,12 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         .fn_handler("/api/wifi/connect", Method::Post, {
             let wifi = Arc::clone(&wifi);
             move |mut request| {
-                if !crate::security::authorize(
+                if !crate::security::authorize_with_session(
                     request.header("Host"),
                     request.header("Origin"),
                     request.header("X-RustOS-Token"),
+                    request.header("X-RustOS-Session"),
+                    request.header("Cookie"),
                 ) {
                     let mut response = request.into_response(403, Some("application/json"), &[])?;
                     return response
@@ -290,10 +346,12 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         .fn_handler("/api/wifi/clear", Method::Post, {
             let wifi = Arc::clone(&wifi);
             move |mut request| {
-                if !crate::security::authorize(
+                if !crate::security::authorize_with_session(
                     request.header("Host"),
                     request.header("Origin"),
                     request.header("X-RustOS-Token"),
+                    request.header("X-RustOS-Session"),
+                    request.header("Cookie"),
                 ) {
                     let mut response = request.into_response(403, Some("application/json"), &[])?;
                     return response
@@ -332,14 +390,6 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
     #[cfg(feature = "device-probe")]
     server
         .fn_handler("/api/device", Method::Get, |request| {
-            if !crate::security::authorize(
-                request.header("Host"),
-                request.header("Origin"),
-                request.header("X-RustOS-Token"),
-            ) {
-                let mut response = request.into_response(403, Some("application/json"), &[])?;
-                return response.write_all(b"{\"error\":\"management authorization required\"}");
-            }
             let body = crate::device_probe::report_json();
             let mut response = request.into_response(200, Some("application/json"), &[])?;
             response.write_all(body.as_bytes())
@@ -380,10 +430,12 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         .fn_handler("/api/term", Method::Post, {
             let wifi = Arc::clone(&wifi);
             move |mut request| {
-                if !crate::security::authorize(
+                if !crate::security::authorize_with_session(
                     request.header("Host"),
                     request.header("Origin"),
                     request.header("X-RustOS-Token"),
+                    request.header("X-RustOS-Session"),
+                    request.header("Cookie"),
                 ) {
                     let mut response = request.into_response(403, Some("application/json"), &[])?;
                     return response
@@ -433,10 +485,12 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
     #[cfg(feature = "terminal")]
     server
         .fn_handler("/api/term/history", Method::Get, |request| {
-            if !crate::security::authorize(
+            if !crate::security::authorize_with_session(
                 request.header("Host"),
                 request.header("Origin"),
                 request.header("X-RustOS-Token"),
+                request.header("X-RustOS-Session"),
+                request.header("Cookie"),
             ) {
                 let mut response = request.into_response(403, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"management authorization required\"}");
@@ -457,7 +511,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         })
         .map_err(|e| format!("register legacy health route: {e}"))?;
 
-    log::info!("[HTTP] URI handlers registered: /, /api/stats, /api/health, /api/security/status, /api/reboot, /api/wifi/status, /health");
+    log::info!("[HTTP] URI handlers registered: /, /api/stats, /api/health, /api/security/status, /api/auth/pair, /api/reboot, /api/wifi/status, /health");
     #[cfg(feature = "wifi-sta")]
     log::info!("[HTTP] Phase 2 Wi-Fi handlers registered: /api/wifi/scan, /api/wifi/connect, /api/wifi/clear");
     #[cfg(not(feature = "wifi-sta"))]

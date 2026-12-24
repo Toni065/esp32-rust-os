@@ -14,11 +14,17 @@ X-RustOS-Token=<32 lowercase hexadecimal characters>
 [SECURITY][PAIRING-TOKEN-END]
 ```
 
-The non-secret `GET /api/security/status` returns `open-ap-locked` when the AP is open or `token-required` when a WPA2 AP password enables management. It reports `token_ready` and `token_delivery: "UART-only"` but never the token or AP password. The dashboard reads this status at load, accepts the 32-character lowercase token, keeps it in `sessionStorage` for the current browser tab, and sends it in `X-RustOS-Token`, with `Host: 192.168.4.1` and same-origin `Origin: http://192.168.4.1`, for Wi-Fi management, terminal, device-probe, and reboot requests. Reboot additionally requires the exact request body `REBOOT`. The 500 ms process-wide mutation cooldown and request-size limits are additional safeguards, not authentication.
+The non-secret `GET /api/security/status` returns `open-ap-locked` when the AP is open or `pin-session` when a WPA2 AP password enables management. It reports `session_ready`, `token_ready`, and `token_delivery: "UART-fallback"` but never the token or AP password. For a protected local build, `POST /api/auth/pair` accepts the exact AP password/PIN and creates a 30-minute HttpOnly/SameSite=Strict session cookie; no UART copy is required. The optional `X-RustOS-Session` header and legacy `X-RustOS-Token` remain supported. Mutations still require `Host: 192.168.4.1` (or `:80`) and a matching same-AP `Origin` when supplied. Reboot additionally requires exact body `REBOOT`. The 500 ms process-wide mutation cooldown and request-size limits are safeguards, not authentication.
+
+For an explicit local/dev-only build, pass an environment override when invoking Cargo, for example `RUSTOS_AP_PASSWORD=99999999 cargo build ...`. Do not add `99999999` to source, `.cargo/config.toml`, `sdkconfig.defaults`, or the public workflow. The public CI artifact continues to use the separate, clearly marked `ci-only-not-a-device-credential` sentinel and is not a production credential.
 
 These controls do not provide transport encryption: the dashboard and API use plain HTTP, so credentials and management-token traffic on the AP are not encrypted in transit. Wi-Fi credentials are stored in a single NVS blob but NVS encryption is not enabled; physical flash access can expose them. Do not treat this configuration as suitable for production or an untrusted environment.
 
 The terminal is not a shell. Its allowlist is read-only except for `reboot confirm`, which schedules a reboot; it does not expose arbitrary commands, GPIO writes, or bus probing. Device diagnostics are read-only and do not scan hardware buses.
+
+## Phase 3 architecture guardrails
+
+STA/APSTA profile support must keep the AP netif and `ESP32-RustOS` fallback owned by `RunningWifi`; saved credentials remain in NVS and must not be exposed as plaintext status fields. The mDNS name `rustos.local` may advertise only after the APSTA address is known. Host-backed plugins must remain on the companion host: ESP32 accepts only bounded, allowlisted JSON/NDJSON primitives and never loads raw plugin binaries. OTA work remains constrained to ESP-IDF's existing `ota_0`/`ota_1` slots with SHA-256 verification and rollback metadata; it must not reuse the HTTP pairing body or session budget. BLE stays preflight-only with `503` scan/advertise responses until NimBLE is linked and coexistence is tested.
 
 ## Default and Phase 2 CI images
 

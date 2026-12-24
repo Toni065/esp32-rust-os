@@ -13,7 +13,7 @@ pub const INDEX_HTML: &str = r##"<!doctype html>
 <main class="wrap">
 <header class="top"><div class="brand"><div class="mark">R</div><div><div class="eyebrow">Embedded system / local</div><h1>Rust-OS · ESP32</h1></div></div><div class="badge"><span class="dot"></span>LOCAL DEVICE</div></header>
 <section class="hero"><div><div class="eyebrow">Network ready</div><p>Use only on the trusted device setup network.</p></div><div><strong>ESP32-RustOS</strong><br><small>http://192.168.4.1</small></div></section>
-<section class="card"><div class="label">UART pairing token</div><p>Enter the current boot token printed on UART. It is kept in this browser tab session only.</p><div class="row"><input id="token" class="field" type="password" autocomplete="off" placeholder="32-character lowercase hex"><button id="saveToken" type="button">Use for this session</button><button id="clearToken" type="button">Forget</button></div><div id="authMessage" class="footer">Checking access mode…</div></section>
+<section class="card"><div class="label">Local pairing</div><p>On a WPA2-protected AP, pair with the AP password. The server returns an HttpOnly/SameSite session cookie; no UART copy is required. The UART token remains a fallback.</p><div class="row"><input id="pairPin" class="field" type="password" autocomplete="off" placeholder="AP password / local dev PIN"><button id="pairSession" type="button">Pair this browser</button></div><div class="row"><input id="token" class="field" type="password" autocomplete="off" placeholder="Optional 32-character legacy token"><button id="saveToken" type="button">Use legacy token</button><button id="clearToken" type="button">Forget credentials</button></div><div id="authMessage" class="footer">Checking access mode…</div></section>
 <nav class="tabs" aria-label="Sections"><button class="tab active" data-page="dashboard">Dashboard</button><button class="tab" data-page="wifi">Wi-Fi</button><button class="tab" data-page="terminal">Terminal</button><button class="tab" data-page="device">Device Probe</button><button class="tab" data-page="bt">BT Status</button></nav>
 <section id="dashboard" class="page"><div class="grid"><article class="card"><div class="label">Uptime</div><div id="uptime" class="value">—</div></article><article class="card"><div class="label">Free heap</div><div id="heap" class="value">—</div></article><article class="card"><div class="label">Minimum free heap</div><div id="minheap" class="value">—</div></article><article class="card"><div class="label">Chip</div><div id="chip" class="value">ESP32</div></article><article class="card"><div class="label">Access point</div><div id="ssid" class="value">ESP32-RustOS</div></article><article class="card"><div class="label">Connected clients</div><div id="clients" class="value">—</div></article></div><div class="row"><button id="refresh">Refresh stats</button><button id="reboot">Reboot device</button></div><div id="status" class="footer">Loading system stats…</div></section>
 <section id="wifi" class="page" hidden><article class="card"><div class="label">Wi-Fi status</div><button id="wifiStatus">Refresh status</button><pre id="wifiStatusOut">Status requires wifi-sta build and session token.</pre></article><article class="card"><div class="label">Scan networks</div><button id="wifiScan">Scan (bounded)</button><pre id="wifiScanOut">No scan requested.</pre></article><article class="card"><div class="label">Connect STA / APSTA</div><p>Connecting requires explicit confirmation. APSTA keeps setup access available.</p><form id="wifiForm"><label for="ssidInput">SSID</label><input id="ssidInput" class="field" maxlength="32" required><label for="passwordInput">Wi-Fi password</label><input id="passwordInput" class="field" type="password" maxlength="63" autocomplete="new-password"><div class="row"><button type="submit">Connect</button><button id="wifiClear" type="button">Clear saved credentials</button></div></form><pre id="wifiConnectOut">Not connected.</pre></article></section>
@@ -52,12 +52,22 @@ async function refreshSecurityStatus(){
     const status=await request('/api/security/status');
     if(status&&typeof status==='object'){
       if(status.access_mode==='open-ap-locked')show('#authMessage','Mode: open-ap-locked. Management endpoints stay locked; rebuild with WPA2 RUSTOS_AP_PASSWORD to enable pairing.');
-      else if(status.access_mode==='token-required')show('#authMessage',status.token_ready?'Mode: token-required. Copy the 32-hex X-RustOS-Token from the UART pairing block.':'Mode: token-required, but no boot token is ready; check UART startup errors.');
+      else if(status.access_mode==='pin-session')show('#authMessage',status.session_ready?'Mode: pin-session. A session is ready; the legacy UART token remains an optional fallback.':'Mode: pin-session. Enter the AP password/PIN above to pair without UART.');
+      else if(status.access_mode==='token-required')show('#authMessage',status.token_ready?'Mode: token-required. Copy the 32-hex legacy token only if pairing is unavailable.':'Mode: token-required, but no boot token is ready.');
       else show('#authMessage','Unknown management access mode.');
     }else show('#authMessage','Security status response was invalid.');
   }catch(error){showError('#authMessage',error)}
 }
 function formatBytes(value){const bytes=Number(value)||0;return bytes>=1048576?(bytes/1048576).toFixed(2)+' MiB':(bytes/1024).toFixed(1)+' KiB'}
+$('#pairSession').onclick=async()=>{
+  const pin=$('#pairPin').value;
+  if(pin.length<8||pin.length>63){show('#authMessage','AP pairing PIN must contain 8 to 63 characters.');return}
+  try{
+    await request('/api/auth/pair',{method:'POST',headers:{'Content-Type':'text/plain'},body:pin});
+    $('#pairPin').value='';
+    show('#authMessage','Paired for this browser session. The HttpOnly session cookie is active.');
+  }catch(error){show('#authMessage','Pairing failed: '+error.message)}
+};
 $('#saveToken').onclick=()=>{
   const token=$('#token').value.trim();
   if(!/^[0-9a-f]{32}$/.test(token)){sessionStorage.removeItem(tokenKey);$('#authMessage').textContent='Token must contain exactly 32 lowercase hexadecimal characters.';return}

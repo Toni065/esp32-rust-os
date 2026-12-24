@@ -1,6 +1,16 @@
-use std::sync::Mutex;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 static MANAGEMENT_TOKEN: Mutex<Option<[u8; 16]>> = Mutex::new(None);
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+const SESSION_TTL: Duration = Duration::from_secs(30 * 60);
+
+struct Session {
+    token: [u8; 16],
+    expires: Instant,
+}
 
 pub fn initialize() -> Result<Option<String>, &'static str> {
     if crate::config::AP_PASSWORD.is_empty() {
@@ -20,12 +30,47 @@ pub fn initialize() -> Result<Option<String>, &'static str> {
 }
 
 pub fn authorize(host: Option<&str>, origin: Option<&str>, supplied: Option<&str>) -> bool {
+    authorize_with_session(host, origin, supplied, None, None)
+}
+
+pub fn authorize_with_session(
+    host: Option<&str>,
+    origin: Option<&str>,
+    supplied: Option<&str>,
+    session_header: Option<&str>,
+    cookie_header: Option<&str>,
+) -> bool {
+    if !authorize_ap_host(host) {
+        return false;
+    }
+    let origin_allowed =
+        origin.is_none() || matches!(origin, Some("http://192.168.4.1" | "http://192.168.4.1:80"));
+    if let Some(header) = session_header {
+        if origin_allowed && authorize_session_value(header) {
+            return true;
+        }
+    }
+    if let Some(cookie) = cookie_header {
+        if let Some(value) = cookie
+            .split(';')
+            .map(str::trim)
+            .find_map(|item| item.strip_prefix("rustos_session="))
+        {
+            if origin_allowed && authorize_session_value(value) {
+                return true;
+            }
+        }
+    }
     if !authorize_ap_origin(host, origin) {
         return false;
     }
     let Some(supplied) = supplied else {
         return false;
     };
+    authorize_legacy_token(supplied)
+}
+
+fn authorize_legacy_token(supplied: &str) -> bool {
     let Ok(stored) = MANAGEMENT_TOKEN.lock() else {
         return false;
     };
@@ -35,26 +80,100 @@ pub fn authorize(host: Option<&str>, origin: Option<&str>, supplied: Option<&str
     constant_time_hex_eq(token, supplied.as_bytes())
 }
 
+fn authorize_session_value(supplied: &str) -> bool {
+    if supplied.len() != 32 {
+        return false;
+    }
+    let Ok(stored) = SESSION.lock() else {
+        return false;
+    };
+    let Some(session) = stored.as_ref() else {
+        return false;
+    };
+    if Instant::now() >= session.expires {
+        return false;
+    }
+    let expected = encode_hex(&session.token);
+    expected
+        .as_bytes()
+        .iter()
+        .zip(supplied.as_bytes())
+        .fold(0u8, |diff, (left, right)| diff | (left ^ right))
+        == 0
+}
+
+pub fn pair(host: Option<&str>, origin: Option<&str>, pin: &str) -> Result<String, &'static str> {
+    if !matches!(host, Some("192.168.4.1" | "192.168.4.1:80")) {
+        return Err("pairing requires the local AP host");
+    }
+    if matches!(origin, Some(origin) if origin != "http://192.168.4.1" && origin != "http://192.168.4.1:80")
+    {
+        return Err("pairing requires the local AP origin");
+    }
+    if crate::config::AP_PASSWORD.is_empty() {
+        return Err("pairing disabled: open AP is management-locked");
+    }
+    if pin.len() != crate::config::AP_PASSWORD.len()
+        || pin
+            .as_bytes()
+            .iter()
+            .zip(crate::config::AP_PASSWORD.as_bytes())
+            .fold(0u8, |diff, (left, right)| diff | (left ^ right))
+            != 0
+    {
+        return Err("invalid pairing PIN");
+    }
+
+    let mut token = [0u8; 16];
+    unsafe {
+        esp_idf_sys::esp_fill_random(token.as_mut_ptr().cast(), token.len());
+    }
+    let encoded = encode_hex(&token);
+    let mut stored = SESSION.lock().map_err(|_| "session lock poisoned")?;
+    *stored = Some(Session {
+        token,
+        expires: Instant::now() + SESSION_TTL,
+    });
+    Ok(encoded)
+}
+
+pub fn pair_cookie(session: &str) -> String {
+    format!("rustos_session={session}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800")
+}
+
 /// Public, non-secret status for pairing UX. Never includes the token or AP password.
 pub fn status_json() -> String {
-    let (access_mode, management_enabled) = if crate::config::AP_PASSWORD.is_empty() {
-        ("open-ap-locked", false)
-    } else {
-        ("token-required", true)
-    };
+    let management_enabled = !crate::config::AP_PASSWORD.is_empty();
     let token_ready = MANAGEMENT_TOKEN
         .lock()
         .map(|stored| stored.is_some())
         .unwrap_or(false);
+    let session_ready = SESSION
+        .lock()
+        .map(|stored| {
+            stored
+                .as_ref()
+                .is_some_and(|session| Instant::now() < session.expires)
+        })
+        .unwrap_or(false);
+    let mode = if crate::config::AP_PASSWORD.is_empty() {
+        "open-ap-locked"
+    } else {
+        "pin-session"
+    };
     format!(
-        "{{\"access_mode\":\"{access_mode}\",\"management_enabled\":{management_enabled},\"token_ready\":{token_ready},\"token_delivery\":\"UART-only\"}}"
+        "{{\"access_mode\":\"{mode}\",\"management_enabled\":{management_enabled},\"pairing_required\":{management_enabled},\"session_ready\":{session_ready},\"token_ready\":{token_ready},\"token_delivery\":\"UART-fallback\"}}"
     )
 }
 
 pub fn authorize_ap_origin(host: Option<&str>, origin: Option<&str>) -> bool {
     !crate::config::AP_PASSWORD.is_empty()
-        && matches!(host, Some("192.168.4.1" | "192.168.4.1:80"))
+        && authorize_ap_host(host)
         && matches!(origin, Some("http://192.168.4.1" | "http://192.168.4.1:80"))
+}
+
+fn authorize_ap_host(host: Option<&str>) -> bool {
+    matches!(host, Some("192.168.4.1" | "192.168.4.1:80"))
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
