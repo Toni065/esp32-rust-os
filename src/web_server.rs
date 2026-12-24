@@ -380,6 +380,9 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     }
                     Err(error) => {
                         let status = match &error {
+                            crate::wifi::anyhow_free::Error::Static(
+                                "Wi-Fi manager lock poisoned",
+                            ) => 503,
                             crate::wifi::anyhow_free::Error::Static(_) => 400,
                             crate::wifi::anyhow_free::Error::Owned(message)
                                 if message.contains("timed out") =>
