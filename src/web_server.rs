@@ -5,6 +5,7 @@ use esp_idf_svc::{
     },
     io::{Read, Write},
 };
+use crate::protocol::{CLEAR_CONFIRM, MAX_JSON_BODY, MAX_PIN_BODY, MAX_TERM_BODY, REBOOT_CONFIRM};
 use std::{
     sync::{Arc, Mutex},
     thread,
@@ -12,11 +13,6 @@ use std::{
 };
 
 pub type RunningServer = EspHttpServer<'static>;
-const MAX_JSON_BODY: usize = 256;
-const MAX_PIN_BODY: usize = 64;
-const MAX_TERM_BODY: usize = 128;
-const REBOOT_CONFIRM: &[u8] = b"REBOOT";
-const CLEAR_CONFIRM: &[u8] = b"CLEAR";
 const MUTATION_COOLDOWN_MS: u128 = 500;
 
 static LAST_MUTATION: Mutex<Option<Instant>> = Mutex::new(None);
@@ -192,14 +188,16 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     return response.write_all(message.as_bytes());
                 }
             };
-            let pin = match core::str::from_utf8(&body[..used]) {
-                Ok(pin) => pin,
-                Err(_) => {
-                    let mut response = request.into_response(400, Some("application/json"), &[])?;
-                    return response.write_all(b"{\"error\":\"pairing PIN must be UTF-8\"}");
-                }
+            let pin = core::str::from_utf8(&body[..used]).ok();
+            let paired = pin.map(|pin| {
+                crate::security::pair(request.header("Host"), request.header("Origin"), pin)
+            });
+            crate::security::wipe_secret(&mut body);
+            let Some(paired) = paired else {
+                let mut response = request.into_response(400, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"pairing PIN must be UTF-8\"}");
             };
-            match crate::security::pair(request.header("Host"), request.header("Origin"), pin) {
+            match paired {
                 Ok(session) => {
                     let cookie = crate::security::pair_cookie(&session);
                     let mut response = request.into_response(
@@ -406,6 +404,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                         return response.write_all(b"{\"error\":\"expected a JSON object\"}");
                     }
                 };
+                crate::security::wipe_secret(&mut body);
                 if payload.get("confirm").and_then(|v| v.as_str()) != Some("CONNECT") {
                     let mut response = request.into_response(400, Some("application/json"), &[])?;
                     return response.write_all(b"{\"error\":\"confirm must be CONNECT\"}");

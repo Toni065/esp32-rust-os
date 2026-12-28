@@ -121,21 +121,8 @@ impl RunningWifi {
         timeout_ms: u32,
         persist: bool,
     ) -> Result<String, anyhow_free::Error> {
-        if ssid.is_empty() || ssid.len() > 32 {
-            return Err(anyhow_free::Error::Static(
-                "SSID must contain 1 to 32 bytes",
-            ));
-        }
-        if password.len() > 63 {
-            return Err(anyhow_free::Error::Static(
-                "password must be at most 63 bytes",
-            ));
-        }
-        if !password.is_empty() && password.len() < 8 {
-            return Err(anyhow_free::Error::Static(
-                "WPA password must be empty or 8 to 63 bytes",
-            ));
-        }
+        crate::protocol::validate_credentials(ssid, password)
+            .map_err(anyhow_free::Error::Static)?;
         if !(1..=30_000).contains(&timeout_ms) {
             return Err(anyhow_free::Error::Static("timeout_ms must be 1 to 30000"));
         }
@@ -161,22 +148,46 @@ impl RunningWifi {
             ..Default::default()
         };
         let configuration = Configuration::Mixed(client_conf, ap_configuration()?);
-        self._wifi
-            .stop()
-            .map_err(|e| anyhow_free::Error::Owned(format!("Wi-Fi stop: {e}")))?;
-        if let Err(error) = self._wifi.set_configuration(&configuration) {
+        // Reconfigure in place first: the response to this request is travelling
+        // over the AP this call is changing, so a stop/start cycle drops it and
+        // the caller sees a network error on success. Only fall back to the
+        // destructive sequence if the driver refuses the mode change while
+        // started.
+        // shortcut: in-place APSTA, upgrade to a worker thread + polled status if
+        // the driver is later found to reject in-place mode changes on hardware.
+        let config_error = if self._wifi.set_configuration(&configuration).is_ok() {
+            None
+        } else {
+            match self._wifi.stop() {
+                Ok(()) => self._wifi.set_configuration(&configuration).err(),
+                Err(stop_error) => {
+                    let fallback = self.restore_ap();
+                    return Err(anyhow_free::Error::Owned(format!(
+                        "Wi-Fi stop: {stop_error}; AP fallback: {}",
+                        fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
+                    )));
+                }
+            }
+        };
+        if let Some(error) = config_error {
             let fallback = self.restore_ap();
             return Err(anyhow_free::Error::Owned(format!(
                 "Wi-Fi configuration: {error}; AP fallback: {}",
                 fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
             )));
         }
-        if let Err(error) = self._wifi.start() {
-            let fallback = self.restore_ap();
-            return Err(anyhow_free::Error::Owned(format!(
-                "Wi-Fi start: {error}; AP fallback: {}",
-                fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
-            )));
+        if !self
+            ._wifi
+            .is_started()
+            .map_err(|e| anyhow_free::Error::Owned(format!("check Wi-Fi state: {e}")))?
+        {
+            if let Err(error) = self._wifi.start() {
+                let fallback = self.restore_ap();
+                return Err(anyhow_free::Error::Owned(format!(
+                    "Wi-Fi start: {error}; AP fallback: {}",
+                    fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
+                )));
+            }
         }
         if let Err(error) = self._wifi.connect() {
             let fallback = self.restore_ap();
@@ -200,6 +211,7 @@ impl RunningWifi {
                 if persist {
                     self.save_credentials(ssid, password)?;
                 }
+                crate::sys_stats::set_wifi_mode(crate::sys_stats::WifiMode::ApSta);
                 return Ok(serde_json::json!({
                     "status":"connected","mode":"apsta","ssid_saved":persist
                 })
@@ -222,13 +234,10 @@ impl RunningWifi {
             true,
         )
         .map_err(|e| anyhow_free::Error::Owned(format!("open credential NVS: {e}")))?;
-        let mut credentials = Vec::with_capacity(2 + ssid.len() + password.len());
-        credentials.push(ssid.len() as u8);
-        credentials.push(password.len() as u8);
-        credentials.extend_from_slice(ssid.as_bytes());
-        credentials.extend_from_slice(password.as_bytes());
-        let result = nvs.set_blob(crate::config::WIFI_NVS_CREDENTIALS, &credentials);
-        credentials.fill(0);
+        let mut blob = crate::protocol::encode_credentials(ssid, password)
+            .map_err(anyhow_free::Error::Static)?;
+        let result = nvs.set_blob(crate::config::WIFI_NVS_CREDENTIALS, &blob);
+        crate::security::wipe_secret(&mut blob);
         result.map_err(|e| anyhow_free::Error::Owned(format!("save Wi-Fi credentials: {e}")))
     }
 
@@ -240,36 +249,19 @@ impl RunningWifi {
             false,
         )
         .map_err(|e| anyhow_free::Error::Owned(format!("open credential NVS: {e}")))?;
-        let mut buffer = [0u8; 97];
-        let Some(blob) = nvs
+        let mut buffer = [0u8; crate::protocol::MAX_CREDENTIAL_BLOB];
+        let stored = nvs
             .get_blob(crate::config::WIFI_NVS_CREDENTIALS, &mut buffer)
-            .map_err(|e| anyhow_free::Error::Owned(format!("read Wi-Fi credentials: {e}")))?
-        else {
-            return Ok(None);
+            .map_err(|e| anyhow_free::Error::Owned(format!("read Wi-Fi credentials: {e}")));
+        let decoded = match stored {
+            Ok(Some(blob)) => crate::protocol::decode_credentials(blob)
+                .map_err(anyhow_free::Error::Static)
+                .map(Some),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
         };
-        if blob.len() < 2 {
-            return Err(anyhow_free::Error::Static(
-                "stored Wi-Fi credentials are malformed",
-            ));
-        }
-        let ssid_len = blob[0] as usize;
-        let password_len = blob[1] as usize;
-        if ssid_len == 0
-            || ssid_len > 32
-            || password_len > 63
-            || blob.len() != 2 + ssid_len + password_len
-        {
-            return Err(anyhow_free::Error::Static(
-                "stored Wi-Fi credentials are malformed",
-            ));
-        }
-        let ssid = core::str::from_utf8(&blob[2..2 + ssid_len])
-            .map_err(|_| anyhow_free::Error::Static("stored Wi-Fi SSID is not UTF-8"))?;
-        let password = core::str::from_utf8(&blob[2 + ssid_len..])
-            .map_err(|_| anyhow_free::Error::Static("stored Wi-Fi password is not UTF-8"))?;
-        let credentials = Some((ssid.to_owned(), password.to_owned()));
-        buffer.fill(0);
-        Ok(credentials)
+        crate::security::wipe_secret(&mut buffer);
+        decoded
     }
 
     #[cfg(feature = "wifi-sta")]
@@ -289,6 +281,7 @@ impl RunningWifi {
     #[cfg(feature = "wifi-sta")]
     fn restore_ap(&mut self) -> Result<(), anyhow_free::Error> {
         let _ = self._wifi.disconnect();
+        crate::sys_stats::set_wifi_mode(crate::sys_stats::WifiMode::Ap);
         self._wifi
             .set_configuration(&Configuration::AccessPoint(ap_configuration()?))
             .map_err(|e| anyhow_free::Error::Owned(format!("restore AP configuration: {e}")))?;
@@ -351,6 +344,7 @@ pub fn start_ap() -> anyhow_free::Result<RunningWifi> {
                     _nvs: nvs,
                     _wifi: wifi,
                 };
+                crate::sys_stats::set_wifi_mode(crate::sys_stats::WifiMode::Ap);
                 #[cfg(feature = "wifi-sta")]
                 match running.saved_credentials() {
                     Ok(Some((ssid, password))) => {

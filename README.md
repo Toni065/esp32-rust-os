@@ -18,9 +18,13 @@ The non-secret `GET /api/security/status` returns `open-ap-locked` when the AP i
 
 For an explicit local/dev-only build, pass an environment override when invoking Cargo, for example `RUSTOS_AP_PASSWORD=99999999 cargo build ...`. Do not add `99999999` to source, `.cargo/config.toml`, `sdkconfig.defaults`, or the public workflow. The public CI artifact continues to use the separate, clearly marked `ci-only-not-a-device-credential` sentinel and is not a production credential.
 
+The trust boundary is deliberately narrow and must not be overstated: the pairing PIN **is** the WPA2 AP password, so a management session grants exactly the authority a client already had by associating with the AP. The session cookie adds drive-by/CSRF protection and a 30-minute lifetime, not privilege separation from an associated peer, and the PIN travels as a plain-text HTTP body once. The per-boot token printed on UART is a static bearer secret for the lifetime of that boot: `POST /api/auth/disconnect` revokes the session only, never the token; a reboot is what rotates it. Any change that needs real separation between "can join the AP" and "can manage the device" requires a distinct pairing secret, which is not implemented.
+
 These controls do not provide transport encryption: the dashboard and API use plain HTTP, so credentials and management-token traffic on the AP are not encrypted in transit. Wi-Fi credentials are stored in a single NVS blob but NVS encryption is not enabled; physical flash access can expose them. Do not treat this configuration as suitable for production or an untrusted environment.
 
 The dashboard's telemetry polling can be paused manually and is paused during Wi-Fi scan/connect operations to avoid overlapping requests. Request timeouts are client-side bounds; a browser `Failed to fetch` indicates a network/transport failure and is not evidence of an HTTP authorization response. The countdown is local UI bookkeeping and may be invalidated early if another client pairs, so the server response remains authoritative.
+
+Unit tests for pure logic (limits, hex/session encoding, the NVS credential blob, cookie parsing) live in `src/protocol.rs` and run in CI on the host build via `rustc --test src/protocol.rs`; they do not need a board. Anything that touches ESP-IDF stays untested by CI and must be verified on hardware.
 
 The terminal is not a shell. Its allowlist is read-only except for `reboot confirm`, which schedules a reboot; it does not expose arbitrary commands, GPIO writes, or bus probing. Device diagnostics are read-only and do not scan hardware buses.
 

@@ -5,6 +5,7 @@ mod bt;
 mod config;
 #[cfg(feature = "device-probe")]
 mod device_probe;
+mod protocol;
 mod security;
 mod sys_stats;
 #[cfg(feature = "terminal")]

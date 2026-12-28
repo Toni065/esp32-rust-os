@@ -1,7 +1,48 @@
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 static START_SECONDS: AtomicU32 = AtomicU32::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
+static WIFI_MODE: AtomicU8 = AtomicU8::new(WifiMode::Unknown as u8);
+
+/// Actual Wi-Fi mode, published by `wifi.rs` on every transition. Kept as a
+/// 32-bit-safe atomic so `/api/stats` never has to take the Wi-Fi mutex (that
+/// lock can be held for the whole duration of a connect attempt).
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WifiMode {
+    Unknown = 0,
+    Ap = 1,
+    Sta = 2,
+    ApSta = 3,
+}
+
+impl WifiMode {
+    fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Ap,
+            2 => Self::Sta,
+            3 => Self::ApSta,
+            _ => Self::Unknown,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ap => "AP",
+            Self::Sta => "STA",
+            Self::ApSta => "APSTA",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+pub fn set_wifi_mode(mode: WifiMode) {
+    WIFI_MODE.store(mode as u8, Ordering::Release);
+}
+
+pub fn wifi_mode() -> &'static str {
+    WifiMode::from_code(WIFI_MODE.load(Ordering::Acquire)).label()
+}
 
 pub fn mark_started() {
     START_SECONDS.store(monotonic_seconds(), Ordering::Relaxed);
@@ -64,7 +105,7 @@ pub fn json() -> String {
     let minutes = (uptime / 60) % 60;
     let hours = uptime / 3600;
     format!(
-        "{{\"device\":\"ESP32-RustOS\",\"uptime_seconds\":{},\"uptime_s\":{},\"uptime\":\"{:02}:{:02}:{:02}\",\"free_heap_bytes\":{},\"free_heap\":{},\"min_free_heap_bytes\":{},\"ap_clients\":{},\"cores\":{},\"chip_revision\":null,\"wifi_mode\":\"AP\",\"ap_ssid\":\"{}\",\"ap_ip\":\"{}\"}}",
-        uptime, uptime, hours, minutes, seconds, free_heap(), free_heap(), minimum, connected_clients(), core_count, crate::config::AP_SSID, crate::config::AP_IPV4
+        "{{\"device\":\"ESP32-RustOS\",\"uptime_seconds\":{},\"uptime_s\":{},\"uptime\":\"{:02}:{:02}:{:02}\",\"free_heap_bytes\":{},\"free_heap\":{},\"min_free_heap_bytes\":{},\"ap_clients\":{},\"cores\":{},\"chip_revision\":null,\"wifi_mode\":\"{}\",\"ap_ssid\":\"{}\",\"ap_ip\":\"{}\"}}",
+        uptime, uptime, hours, minutes, seconds, free_heap(), free_heap(), minimum, connected_clients(), core_count, wifi_mode(), crate::config::AP_SSID, crate::config::AP_IPV4
     )
 }

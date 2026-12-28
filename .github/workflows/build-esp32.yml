@@ -46,6 +46,17 @@ jobs:
           rustup component add rustfmt --toolchain "$TOOLCHAIN"
           cargo fmt --all -- --check
 
+      - name: Host unit tests for pure protocol logic
+        shell: bash
+        run: |
+          set -euo pipefail
+          # src/protocol.rs has no ESP-IDF and no crate:: deps on purpose, so a
+          # plain host `rustc --test` runs the firmware's unit tests without a
+          # board, QEMU, or a Cargo workspace member (which would need a lock
+          # regeneration under --locked).
+          rustc --edition 2021 --test src/protocol.rs -o "$RUNNER_TEMP/protocol-tests"
+          "$RUNNER_TEMP/protocol-tests"
+
       - name: Cache ESP-IDF toolchain and Cargo registry
         uses: actions/cache@v4
         with:
