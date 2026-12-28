@@ -5,6 +5,7 @@ mod bt;
 mod config;
 #[cfg(feature = "device-probe")]
 mod device_probe;
+mod protocol;
 mod security;
 mod sys_stats;
 #[cfg(feature = "terminal")]
@@ -13,6 +14,7 @@ mod web_server;
 mod web_ui;
 mod wifi;
 
+use core::ffi::CStr;
 use esp_idf_svc::log::EspLogger;
 use log::{error, info, LevelFilter};
 use std::{
@@ -26,9 +28,11 @@ extern "C" {
     fn rom_printf(format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
 }
 
-fn rom_banner(message: &'static [u8]) {
+/// Earliest possible UART write: usable before the logger exists. `&CStr` makes
+/// the NUL termination a type-level guarantee instead of a hand-written `\0`.
+fn rom_banner(message: &CStr) {
     unsafe {
-        let _ = rom_printf(message.as_ptr().cast());
+        let _ = rom_printf(message.as_ptr());
     }
 }
 
@@ -36,9 +40,13 @@ fn rom_boot_metrics() {
     let reset = unsafe { esp_idf_sys::esp_reset_reason() } as u32;
     let free = unsafe { esp_idf_sys::esp_get_free_heap_size() };
     let minimum = unsafe { esp_idf_sys::esp_get_minimum_free_heap_size() };
-    let format = b"[BOOT] reset_reason=%u free_heap=%u min_free_heap=%u\r\n\0";
     unsafe {
-        let _ = rom_printf(format.as_ptr().cast(), reset, free, minimum);
+        let _ = rom_printf(
+            c"[BOOT] reset_reason=%u free_heap=%u min_free_heap=%u\r\n".as_ptr(),
+            reset,
+            free,
+            minimum,
+        );
     }
 }
 
@@ -46,9 +54,9 @@ fn rom_boot_metrics() {
 /// disabled: this symbol makes the firmware startup path explicit and auditable.
 #[no_mangle]
 pub extern "C" fn app_main() {
-    rom_banner(b"[Rust-OS] app_main entered\r\n\0");
+    rom_banner(c"[Rust-OS] app_main entered\r\n");
     rom_boot_metrics();
-    rom_banner(b"[BOOT] link_patches\r\n\0");
+    rom_banner(c"[BOOT] link_patches\r\n");
     esp_idf_sys::link_patches();
     raw_boot_banner();
     std::panic::set_hook(Box::new(panic_hook));
@@ -73,13 +81,12 @@ pub extern "C" fn app_main() {
 
 fn raw_boot_banner() {
     println!("========================================");
-    println!("[Rust-OS] app_main entered");
     println!("[Rust-OS] {}", sys_stats::boot_diagnostics());
     println!("========================================");
 }
 
 fn panic_hook(info: &std::panic::PanicHookInfo<'_>) {
-    rom_banner(b"[PANIC] Rust panic before or during firmware startup\r\n\0");
+    rom_banner(c"[PANIC] Rust panic before or during firmware startup\r\n");
     let location = info
         .location()
         .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
@@ -99,29 +106,13 @@ fn panic_hook(info: &std::panic::PanicHookInfo<'_>) {
 }
 
 fn firmware_main() -> ! {
-    rom_banner(b"[1/5] NVS\r\n\0");
-    println!("[1/5] NVS");
+    // Startup stages go to the logger only. The ROM banner exists for the two
+    // moments that must survive a broken logger: entry and panic.
     info!("[1/5] NVS");
-    rom_banner(b"[2/5] EventLoop\r\n\0");
-    println!("[2/5] EventLoop");
     info!("[2/5] EventLoop");
-    rom_banner(b"[3/5] Netif\r\n\0");
-    println!("[3/5] Netif");
     info!("[3/5] Netif");
-    rom_banner(b"[4/5] Wi-Fi AP\r\n\0");
-    println!("[4/5] Wi-Fi AP");
     info!("[4/5] Starting Wi-Fi AP (driver retries internally)");
-    let wifi = match wifi::start_ap() {
-        Ok(wifi) => wifi,
-        Err(e) => {
-            error!("Wi-Fi AP failed after retries: {e}");
-            println!("[FATAL] Wi-Fi AP failed after retries: {e:?}");
-            loop {
-                thread::sleep(Duration::from_secs(10));
-            }
-        }
-    };
-    let wifi = Arc::new(Mutex::new(wifi));
+    let wifi = Arc::new(Mutex::new(start_wifi_or_restart()));
     sys_stats::mark_started();
     info!("AP active: SSID={} IP={}", config::AP_SSID, config::AP_IPV4);
     println!(
@@ -130,8 +121,6 @@ fn firmware_main() -> ! {
         config::AP_IPV4
     );
 
-    rom_banner(b"[5/5] HTTP Server\r\n\0");
-    println!("[5/5] HTTP Server");
     info!("[5/5] HTTP Server");
     let mut server = None;
     for attempt in 1..=3 {
@@ -149,14 +138,43 @@ fn firmware_main() -> ! {
     }
     let _server = match server {
         Some(server) => server,
-        None => {
-            error!("HTTP server failed after retries; AP remains active");
-            loop {
-                thread::sleep(Duration::from_secs(10));
-            }
-        }
+        None => fatal_restart("HTTP server failed after every start attempt"),
     };
     info!("Dashboard at http://192.168.4.1; stats at /api/stats; health at /api/health");
+    loop {
+        thread::sleep(Duration::from_secs(60));
+    }
+}
+
+const BOOT_ATTEMPTS: u32 = 2;
+
+fn start_wifi_or_restart() -> wifi::RunningWifi {
+    for attempt in 1..=BOOT_ATTEMPTS {
+        match wifi::start_ap() {
+            Ok(wifi) => return wifi,
+            Err(error) => {
+                error!("Wi-Fi AP start attempt {attempt}/{BOOT_ATTEMPTS} failed: {error}");
+                println!("[BOOT] Wi-Fi AP start attempt {attempt}/{BOOT_ATTEMPTS} failed: {error}");
+                if attempt < BOOT_ATTEMPTS {
+                    thread::sleep(Duration::from_secs(u64::from(attempt) * 3));
+                }
+            }
+        }
+    }
+    fatal_restart("Wi-Fi AP failed after every boot attempt")
+}
+
+/// A device that never finishes startup is unreachable, so it can only be
+/// recovered by hand. Restarting turns a transient driver failure into a retry
+/// loop visible on UART instead of a silent hang.
+/// shortcut: bounded retries then reboot; add an NVS failure counter and an OTA
+/// rollback guard if a permanent boot loop is ever observed on hardware.
+fn fatal_restart(reason: &str) -> ! {
+    error!("{reason}; restarting in 5 s");
+    println!("[FATAL] {reason}; restarting in 5 s");
+    thread::sleep(Duration::from_secs(5));
+    unsafe { esp_idf_sys::esp_restart() };
+    #[allow(unreachable_code)]
     loop {
         thread::sleep(Duration::from_secs(60));
     }

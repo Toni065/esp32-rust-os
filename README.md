@@ -18,15 +18,49 @@ The non-secret `GET /api/security/status` returns `open-ap-locked` when the AP i
 
 For an explicit local/dev-only build, pass an environment override when invoking Cargo, for example `RUSTOS_AP_PASSWORD=99999999 cargo build ...`. Do not add `99999999` to source, `.cargo/config.toml`, `sdkconfig.defaults`, or the public workflow. The public CI artifact continues to use the separate, clearly marked `ci-only-not-a-device-credential` sentinel and is not a production credential.
 
+The trust boundary is deliberately narrow and must not be overstated: the pairing PIN **is** the WPA2 AP password, so a management session grants exactly the authority a client already had by associating with the AP. The session cookie adds drive-by/CSRF protection and a 30-minute lifetime, not privilege separation from an associated peer, and the PIN travels as a plain-text HTTP body once. The per-boot token printed on UART is a static bearer secret for the lifetime of that boot: `POST /api/auth/disconnect` revokes the session only, never the token; a reboot is what rotates it. Any change that needs real separation between "can join the AP" and "can manage the device" requires a distinct pairing secret, which is not implemented.
+
 These controls do not provide transport encryption: the dashboard and API use plain HTTP, so credentials and management-token traffic on the AP are not encrypted in transit. Wi-Fi credentials are stored in a single NVS blob but NVS encryption is not enabled; physical flash access can expose them. Do not treat this configuration as suitable for production or an untrusted environment.
 
 The dashboard's telemetry polling can be paused manually and is paused during Wi-Fi scan/connect operations to avoid overlapping requests. Request timeouts are client-side bounds; a browser `Failed to fetch` indicates a network/transport failure and is not evidence of an HTTP authorization response. The countdown is local UI bookkeeping and may be invalidated early if another client pairs, so the server response remains authoritative.
+
+Unit tests for pure logic (limits, hex/session encoding, the NVS credential blob, cookie parsing) live in `src/protocol.rs` and run in CI on the host build via `rustc --test src/protocol.rs`; they do not need a board. Anything that touches ESP-IDF stays untested by CI and must be verified on hardware.
 
 The terminal is not a shell. Its allowlist is read-only except for `reboot confirm`, which schedules a reboot; it does not expose arbitrary commands, GPIO writes, or bus probing. Device diagnostics are read-only and do not scan hardware buses.
 
 ## Phase 3 architecture guardrails
 
 Current boundaries: STA/APSTA connection and one saved credential profile are available only in the `wifi-sta` build; connection attempts retain the AP fallback. Multi-profile management and a user-facing auto-reconnect toggle are not implemented. mDNS discovery (`rustos.local` and `/api/discovery`), OTA slot inspection/update, and host-backed plugin protocol endpoints are not implemented; do not infer readiness from the architecture guidance below. Host-backed plugins must remain on the companion host: any future ESP32 bridge must accept only bounded, allowlisted JSON/NDJSON primitives and never load raw plugin binaries. OTA work remains constrained to ESP-IDF's existing `ota_0`/`ota_1` slots with SHA-256 verification and rollback metadata; it must not reuse the HTTP pairing body or session budget. BLE stays preflight-only with `503` scan/advertise responses until NimBLE is linked and coexistence is tested.
+
+## Local build prerequisites
+
+`cargo` alone is not enough; nothing below is installed by this repository:
+
+```sh
+cargo install espup --locked && espup install   # installs the `esp` toolchain
+. $HOME/export-esp.sh                           # IDF + Xtensa environment for this shell
+cargo install cargo-espflash --locked           # flashing/monitor
+```
+
+Default image (Phase 2 routes absent, management locked because the AP is open):
+
+```sh
+cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
+```
+
+Local management-capable image (`wifi-sta` refuses to build without a private password; never commit it):
+
+```sh
+RUSTOS_AP_PASSWORD='<8-63 private characters>' cargo +esp build --release --locked \
+  --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort \
+  --features wifi-sta,terminal,device-probe
+```
+
+Host unit tests for the pure protocol logic (no board, no ESP-IDF):
+
+```sh
+rustc --edition 2021 --test src/protocol.rs -o /tmp/protocol-tests && /tmp/protocol-tests
+```
 
 ## Default and Phase 2 CI images
 
@@ -36,42 +70,9 @@ Both merged images are independently checked against the generated partition tab
 
 After all HTTP handlers register successfully, UART logs report which feature-gated route groups are active or absent. On the Phase 2 image, the Wi-Fi, terminal, and device routes require the per-boot token where applicable. BLE remains preflight-only: `/api/bt/scan` and `/api/bt/advertise` return HTTP 503; neither scan nor advertising is implemented.
 
-## Forensic conclusion: why `app_main()` returned
+## Forensic history
 
-The boot log alone does **not** identify a linker-symbol winner: `Returned from app_main()` proves that the function selected by the ESP-IDF main task returned, but not which object supplied it. A correct image containing this repository's `app_main()` cannot return normally because it enters `firmware_main() -> !` and loops after startup errors.
-
-The critical release-pipeline defect is that the previous workflow merged every image listed in ESP-IDF's generated `flasher_args.json`. That manifest belongs to the native CMake project generated by `esp-idf-sys`; its app image is not the final Cargo-linked Rust executable. The `Project name: libespidf` boot banner is consistent with flashing that native build app instead of the Rust ELF. The prior CI inspected symbols in `target/.../release/rust-os-mvp` but did not prove those ELF bytes were what it merged and flashed. Thus an ELF with a Rust `app_main` could pass symbol checks while a different app image was placed in the merged binary. This diagnosis is strongly supported by the build architecture and log, but final proof requires the failed run's old merged binary/map file, which was not supplied.
-
-The updated workflow deliberately uses the Cargo-linked Rust ELF as the app input: `esptool elf2image` derives `rust-os-mvp-app.bin`, while the ESP-IDF manifest is used only for bootloader, partition table, and optional OTA metadata. It asserts the app offset and byte-for-byte inclusion in the merged image. CI also checks one strong `T app_main` in the Rust ELF and archives `nm`, `objdump`, `readelf`, constructors, dependency feature graph, and hashes. The resulting raw merged image has a gap at address `0x0`; standard ESP32 bootloader starts at `0x1000`, Rust app starts at `0x20000`. Therefore a requirement for `0xE9` at raw-image byte 0 is incorrect; enforce `0xE9` at flash addresses `0x1000` and `0x20000` instead.
-
-## Decision matrix
-
-| File | Decision | Reason |
-|---|---|---|
-| `Cargo.toml` | Keep / harden | Keep compatible ESP-IDF stack; `default-features=false`, `std` only on `esp-idf-sys`, `lto=false`, `strip=none` while boot investigation is active. |
-| `Cargo.lock` | Keep | Locked dependency truth for reproducible CI. |
-| `.cargo/config.toml` | Refactor | Keep Xtensa target and ldproxy; stage `partitions.csv` via documented `ESP_IDF_GLOB_*`, not depth-dependent relative paths. |
-| `build.rs` | Keep / guard | Verify inputs and track config changes; ESP-IDF environment setup remains owned by `esp-idf-sys`/`embuild`. |
-| `sdkconfig.defaults` | Refactor | Keep ESP32, 4 MB DIO/40 MHz, table offset `0x8000`, 16 KiB main stack; use staged CSV basename. |
-| `partitions.csv` | Keep | Keep NVS/otadata/OTA0/OTA1/storage/coredump addresses, especially `ota_0=0x20000`. |
-| `src/main.rs` | Refactor | Keep one explicit `app_main`, ROM first-byte diagnostics, panic hook, no-return lifecycle. |
-| `src/sys_stats.rs` | Keep / harden | Keep 32-bit-safe atomics and only known ESP-IDF APIs; no `AtomicI64` or unavailable chip-info API. |
-| `src/wifi.rs` | Keep | Preserve AP SSID/address, explicit netif/DHCP, ownership of NVS/event loop/netif/Wi-Fi. |
-| `src/web_server.rs` | Keep | Keep limits/routes and body check on reboot; retry at boot orchestration. |
-| `src/web_ui.rs` | Keep | UI remains embedded/offline; unrelated redesign rejected. |
-| `.github/workflows/build-esp32.yml` | Replace release logic | Keep image/container and build target; do not merge native CMake app as Rust app. Enforce ELF-symbol and payload gates. |
-| `README.md` | Replace stale flash guidance | Document ELF-vs-native-app distinction, offsets, AP/reboot security, and evidence needed. |
-
-## Rejected hypotheses / recurring errors
-
-- **“`binstart` alone explains the returned app_main.”** Rejected as proven root cause. ESP-IDF `esp-idf-sys 0.36.1` source shows its `binstart` shim calls the compiler-generated C `main`; but the current lock disables default features and `main.rs` defines `app_main` directly. A returned-function log alone cannot prove a duplicate. CI must inspect symbol binding (`T` vs weak `W`) and the actual app bytes.
-- **“LTO/strip definitely removed startup.”** Rejected as evidenced cause. Current main branch already uses `lto=false`, `strip="none"`; the reported e7ce4b7 image still fails. We retain these conservative settings during proof, but they are not the identified image-provenance defect.
-- **“Raise main task stack or UART log level fixes the absent AP.”** Rejected as a root-cause fix. The ROM marker and diagnostics are useful to localize execution, but they cannot repair flashing the wrong app payload.
-- **`AtomicI64` on Xtensa.** Invalid hypothesis/API: 32-bit Xtensa does not promise 64-bit atomic operations; source uses `AtomicU32`/`AtomicBool` and wrapping arithmetic.
-- **`esp_chip_info` binding.** Rejected; current bindings omit it in this build configuration. Stats report revision as `null` rather than calling an unverified FFI.
-- **Partition CSV relative depth.** Rejected as robust. The prior six-parent path can break when the generated target directory layout changes. The documented `ESP_IDF_GLOB_PARTITIONS_*` copy into the IDF generated project makes the basename stable.
-- **`0xE9` at merged byte `0x0`.** Rejected: bootloader flash address is `0x1000`; raw image padding from address zero is not executable image header. Validate the two real image positions.
-- **OTA blank data file.** If ESP-IDF omits the all-`0xff` `ota_data_initial.bin`, leave the region erased. With no factory partition, ESP-IDF bootloader selects `ota_0`; app offset remains `0x20000`.
+The released image once booted `libespidf`'s native CMake helper app instead of the Cargo-linked Rust ELF, so `app_main()` returned and the AP never started. The current workflow derives the app image from the Rust ELF, takes only bootloader/partition/OTA metadata from ESP-IDF's manifest, and byte-compares the merged result. The full audit — API inventory, decision matrix, evolution log, and every rejected hypothesis (binstart, LTO, `AtomicI64`, `0xE9` at offset `0`) — is in [`docs/postmortems/app-main-and-image-provenance.md`](docs/postmortems/app-main-and-image-provenance.md); the duplicate-key AP netif fix is in [`docs/postmortems/ap-netif-duplicate-key.md`](docs/postmortems/ap-netif-duplicate-key.md).
 
 ## Build and CI outputs
 
@@ -81,7 +82,7 @@ CI container: `espressif/idf-rust:esp32_latest`, `--user root`, sources `/home/e
 cargo +esp build --release --locked --target xtensa-esp32-espidf -Zbuild-std=std,panic_abort
 ```
 
-The CI gate rejects `binstart`, requires exactly one strong global `app_main` in each Rust ELF, derives each app image from its corresponding ELF, and independently verifies its merged image and partition-table bytes. The default artifact uses `target`; the opt-in test firmware uses `target-phase2` and a CI-only WPA2 password sentinel. CI uploads `esp32-rustos-mvp-bin` and `esp32-rustos-phase2-bin` separately. After upload attempts, it cleans generated workspace files and reports disk space without touching `/home/esp/.rustup` or `/home/esp/.cargo`. CI success and hardware boot are separate acceptance gates.
+The CI gate rejects `binstart`, requires exactly one strong global `app_main` in each Rust ELF, derives each app image from its corresponding ELF, and independently verifies its merged image and partition-table bytes. CI also runs `cargo fmt --all -- --check` (when the `esp` toolchain actually ships `rustfmt`; otherwise the step warns and skips, because espup toolchains do not support rustup components) and executes the pure-logic unit tests with `rustc --test src/protocol.rs`, so formatting and protocol regressions fail the build without a board. Those tests cover limits, hex/session encoding, cookie parsing and the NVS credential blob only: nothing that touches ESP-IDF is covered by CI. The default artifact uses `target`; the opt-in test firmware uses `target-phase2` and a CI-only WPA2 password sentinel. CI uploads `esp32-rustos-mvp-bin` and `esp32-rustos-phase2-bin` separately. After upload attempts, it cleans generated workspace files and reports disk space without touching `/home/esp/.rustup` or `/home/esp/.cargo`. CI success and hardware boot are separate acceptance gates.
 
 ## Flash runbook (115200 baud)
 

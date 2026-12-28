@@ -1,2 +1,9 @@
 /.embuild/
 /target/
+/target-phase2/
+/phase2-output/
+# Local build outputs from the documented flash/CI flows.
+*.bin
+*.elf
+*.sha256
+sdkconfig.old

@@ -1,3 +1,12 @@
+//! Management authorization for the local setup AP.
+//!
+//! Trust boundary, stated plainly: the pairing PIN *is* the WPA2 AP password, so
+//! management authorization is equivalent to "can associate with this AP". The
+//! session cookie adds CSRF/drive-by protection and a 30-minute lifetime, not
+//! privilege separation from an associated peer. The per-boot UART token is a
+//! static bearer secret for the lifetime of one boot: `clear_session` revokes the
+//! session only, never the token.
+use crate::protocol::{constant_time_eq, cookie_value, encode_hex, is_session_token};
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -29,10 +38,6 @@ pub fn initialize() -> Result<Option<String>, &'static str> {
     Ok(Some(encoded))
 }
 
-pub fn authorize(host: Option<&str>, origin: Option<&str>, supplied: Option<&str>) -> bool {
-    authorize_with_session(host, origin, supplied, None, None)
-}
-
 pub fn authorize_with_session(
     host: Option<&str>,
     origin: Option<&str>,
@@ -51,17 +56,16 @@ pub fn authorize_with_session(
         }
     }
     if let Some(cookie) = cookie_header {
-        if let Some(value) = cookie
-            .split(';')
-            .map(str::trim)
-            .find_map(|item| item.strip_prefix("rustos_session="))
-        {
+        if let Some(value) = cookie_value(cookie, "rustos_session") {
             if origin_allowed && authorize_session_value(value) {
                 return true;
             }
         }
     }
-    if !authorize_ap_origin(host, origin) {
+    // Bearer token: a custom header cannot be set cross-origin without CORS, so a
+    // missing `Origin` (which is every same-origin GET/HEAD the browser sends) is
+    // not evidence of a cross-site caller. Only a *present, foreign* origin is.
+    if crate::config::AP_PASSWORD.is_empty() || !origin_allowed {
         return false;
     }
     let Some(supplied) = supplied else {
@@ -77,11 +81,11 @@ fn authorize_legacy_token(supplied: &str) -> bool {
     let Some(token) = stored.as_ref() else {
         return false;
     };
-    constant_time_hex_eq(token, supplied.as_bytes())
+    constant_time_eq(encode_hex(token).as_bytes(), supplied.as_bytes())
 }
 
 fn authorize_session_value(supplied: &str) -> bool {
-    if supplied.len() != 32 {
+    if !is_session_token(supplied) {
         return false;
     }
     let Ok(stored) = SESSION.lock() else {
@@ -93,13 +97,7 @@ fn authorize_session_value(supplied: &str) -> bool {
     if Instant::now() >= session.expires {
         return false;
     }
-    let expected = encode_hex(&session.token);
-    expected
-        .as_bytes()
-        .iter()
-        .zip(supplied.as_bytes())
-        .fold(0u8, |diff, (left, right)| diff | (left ^ right))
-        == 0
+    constant_time_eq(encode_hex(&session.token).as_bytes(), supplied.as_bytes())
 }
 
 pub fn pair(host: Option<&str>, origin: Option<&str>, pin: &str) -> Result<String, &'static str> {
@@ -113,14 +111,9 @@ pub fn pair(host: Option<&str>, origin: Option<&str>, pin: &str) -> Result<Strin
     if crate::config::AP_PASSWORD.is_empty() {
         return Err("pairing disabled: open AP is management-locked");
     }
-    if pin.len() != crate::config::AP_PASSWORD.len()
-        || pin
-            .as_bytes()
-            .iter()
-            .zip(crate::config::AP_PASSWORD.as_bytes())
-            .fold(0u8, |diff, (left, right)| diff | (left ^ right))
-            != 0
-    {
+    // The PIN is the AP PSK; comparing it in constant time keeps online guessing
+    // free of a byte-by-byte timing oracle.
+    if !constant_time_eq(crate::config::AP_PASSWORD.as_bytes(), pin.as_bytes()) {
         return Err("invalid pairing PIN");
     }
 
@@ -172,56 +165,13 @@ pub fn status_json() -> String {
     )
 }
 
-pub fn authorize_ap_origin(host: Option<&str>, origin: Option<&str>) -> bool {
-    !crate::config::AP_PASSWORD.is_empty()
-        && authorize_ap_host(host)
-        && matches!(origin, Some("http://192.168.4.1" | "http://192.168.4.1:80"))
-}
-
 fn authorize_ap_host(host: Option<&str>) -> bool {
     matches!(host, Some("192.168.4.1" | "192.168.4.1:80"))
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    out
-}
-
-fn constant_time_hex_eq(token: &[u8; 16], supplied: &[u8]) -> bool {
-    if supplied.len() != 32 {
-        return false;
-    }
-    let expected = encode_hex(token);
-    expected
-        .as_bytes()
-        .iter()
-        .zip(supplied)
-        .fold(0u8, |diff, (left, right)| diff | (left ^ right))
-        == 0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{constant_time_hex_eq, encode_hex};
-
-    #[test]
-    fn token_encoding_is_lowercase_hex() {
-        assert_eq!(encode_hex(&[0x01, 0xab, 0xff]), "01abff");
-    }
-
-    #[test]
-    fn token_comparison_rejects_bad_values() {
-        let token = [0x5a; 16];
-        assert!(constant_time_hex_eq(&token, encode_hex(&token).as_bytes()));
-        assert!(!constant_time_hex_eq(&token, b"wrong"));
-        assert!(!constant_time_hex_eq(
-            &token,
-            b"00000000000000000000000000000000"
-        ));
-    }
+/// Best-effort secret wipe. `fill(0)` alone is a dead store once the buffer is
+/// dropped; passing it through `black_box` keeps the wipe observable.
+pub fn wipe_secret(bytes: &mut [u8]) {
+    bytes.fill(0);
+    core::hint::black_box(&mut *bytes);
 }
