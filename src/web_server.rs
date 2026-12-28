@@ -1,3 +1,4 @@
+use core::sync::atomic::{AtomicU32, Ordering};
 use esp_idf_svc::{
     http::{
         server::{Configuration, EspHttpServer},
@@ -5,34 +6,30 @@ use esp_idf_svc::{
     },
     io::{Read, Write},
 };
-use crate::protocol::{CLEAR_CONFIRM, MAX_JSON_BODY, MAX_PIN_BODY, MAX_TERM_BODY, REBOOT_CONFIRM};
 use std::{
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use crate::protocol::{CLEAR_CONFIRM, MAX_JSON_BODY, MAX_PIN_BODY, MAX_TERM_BODY, REBOOT_CONFIRM};
+
 pub type RunningServer = EspHttpServer<'static>;
-const MUTATION_COOLDOWN_MS: u128 = 500;
+const MUTATION_COOLDOWN_MS: u32 = 500;
 
-static LAST_MUTATION: Mutex<Option<Instant>> = Mutex::new(None);
+// One cooldown slot per mutating endpoint. A single process-wide slot meant a
+// failed pairing, or one client scanning every 500 ms, starved every other
+// client's reboot. 32-bit atomics only: Xtensa has no 64-bit atomics here.
+static PAIR_COOLDOWN: AtomicU32 = AtomicU32::new(0);
+static REBOOT_COOLDOWN: AtomicU32 = AtomicU32::new(0);
+static WIFI_COOLDOWN: AtomicU32 = AtomicU32::new(0);
+static TERM_COOLDOWN: AtomicU32 = AtomicU32::new(0);
 
-fn mutation_allowed() -> bool {
-    match LAST_MUTATION.lock() {
-        Ok(mut last) => {
-            let now = Instant::now();
-            if last
-                .map(|t| now.duration_since(t).as_millis() < MUTATION_COOLDOWN_MS)
-                .unwrap_or(false)
-            {
-                false
-            } else {
-                *last = Some(now);
-                true
-            }
-        }
-        Err(_) => false,
-    }
+fn cooldown_ok(slot: &AtomicU32) -> bool {
+    let now = crate::sys_stats::monotonic_millis();
+    let previous = slot.swap(now, Ordering::AcqRel);
+    // 0 means "never used", so the first call after boot is always allowed.
+    previous == 0 || now.wrapping_sub(previous) >= MUTATION_COOLDOWN_MS
 }
 
 fn error_json(message: &str) -> String {
@@ -171,7 +168,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     b"{\"error\":\"Content-Type must be application/json or text/plain\"}",
                 );
             }
-            if !mutation_allowed() {
+            if !cooldown_ok(&PAIR_COOLDOWN) {
                 let mut response = request.into_response(429, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"pairing rate limit\"}");
             }
@@ -231,7 +228,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                 let mut response = request.into_response(403, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"management authorization required\"}");
             }
-            if !mutation_allowed() {
+            if !cooldown_ok(&PAIR_COOLDOWN) {
                 let mut response = request.into_response(429, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"mutation rate limit\"}");
             }
@@ -270,7 +267,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                 let mut response = request.into_response(403, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"management authorization required\"}");
             }
-            if !mutation_allowed() {
+            if !cooldown_ok(&REBOOT_COOLDOWN) {
                 let mut response = request.into_response(429, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"mutation rate limit\"}");
             }
@@ -322,7 +319,6 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
         .fn_handler("/api/wifi/scan", Method::Get, {
             let wifi = Arc::clone(&wifi);
             move |request| {
-                #[cfg(feature = "wifi-sta")]
                 if !crate::security::authorize_with_session(
                     request.header("Host"),
                     request.header("Origin"),
@@ -334,7 +330,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     return response
                         .write_all(b"{\"error\":\"management authorization required\"}");
                 }
-                if !mutation_allowed() {
+                if !cooldown_ok(&WIFI_COOLDOWN) {
                     let mut response = request.into_response(429, Some("application/json"), &[])?;
                     return response.write_all(b"{\"error\":\"scan rate limit\"}");
                 }
@@ -379,7 +375,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     return response
                         .write_all(b"{\"error\":\"Content-Type must be application/json\"}");
                 }
-                if !mutation_allowed() {
+                if !cooldown_ok(&WIFI_COOLDOWN) {
                     let mut response = request.into_response(429, Some("application/json"), &[])?;
                     return response.write_all(b"{\"error\":\"mutation rate limit\"}");
                 }
@@ -474,7 +470,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     return response
                         .write_all(b"{\"error\":\"management authorization required\"}");
                 }
-                if !mutation_allowed() {
+                if !cooldown_ok(&WIFI_COOLDOWN) {
                     let mut response = request.into_response(429, Some("application/json"), &[])?;
                     return response.write_all(b"{\"error\":\"mutation rate limit\"}");
                 }
@@ -498,7 +494,10 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                 }
                 let body = match wifi.lock() {
                     Ok(mut guard) => match guard.clear_saved_credentials() {
-                        Ok(()) => Ok("{\"status\":\"cleared\",\"mode\":\"AP\"}".to_owned()),
+                        Ok(()) => Ok(format!(
+                        "{{\"status\":\"cleared\",\"mode\":\"{}\"}}",
+                        crate::sys_stats::wifi_mode()
+                    )),
                         Err(e) => Err(e.to_string()),
                     },
                     Err(_) => Err("Wi-Fi manager lock poisoned".to_owned()),
@@ -593,7 +592,7 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     return response
                         .write_all(b"{\"error\":\"management authorization required\"}");
                 }
-                if !mutation_allowed() {
+                if !cooldown_ok(&TERM_COOLDOWN) {
                     let mut response = request.into_response(429, Some("application/json"), &[])?;
                     return response.write_all(b"{\"error\":\"terminal rate limit\"}");
                 }

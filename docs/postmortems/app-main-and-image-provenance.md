@@ -1,6 +1,6 @@
 # Forensic audit and release-overhaul log
 
-**Audit base:** upstream `main` at `e7ce4b7b9f00e14b9da5413e2cee7f8c58a56793` (`Overhaul ESP32 app_main boot diagnostics and ELF CI`, Dec 22 2026). The audited release-pipeline changes are isolated on `fix/pr-merge-rust-elf-app`; PR and CI status are recorded in the handoff after the workflow run.
+**Audit base:** upstream `main` at `e7ce4b7b9f00e14b9da5413e2cee7f8c58a56793` (`Overhaul ESP32 app_main boot diagnostics and ELF CI`, Dec 22 2026). The audited release-pipeline changes landed on `main` through commits `9e485c4`, `570a232`, and `bf6f94f`; the CI run IDs that verified them are listed in section E.
 
 ## A. Repository and dependency truth
 
@@ -57,7 +57,7 @@ An ESP32 merged raw image normally has erased/pad bytes at address `0x0`; bootlo
 | `src/web_ui.rs` | Keep | Avoid unrelated visual rewrite; offline embedded UI stays intact. |
 | `.github/workflows/build-esp32.yml` | Replace release assembly | Keep requested CI container/toolchain/build; derive final application image from Cargo ELF instead of native CMake app. Add symbol, payload, hash, and evidence gates. |
 | `README.md` | Replace stale guidance | Explain image provenance, 0x1000/0x20000 positions, AP risk, checksum/flash and UART checks. |
-| `FORENSIC_AUDIT.md` | Add | Record audit boundary, API inventory, decisions, evolution, and verification status. |
+| `docs/postmortems/app-main-and-image-provenance.md` | Add | Record audit boundary, API inventory, decisions, evolution, and verification status. |
 
 No unrelated UI redesign or dormant OTA/terminal implementation is added.
 
@@ -103,3 +103,32 @@ Passed in GitHub Actions:
 Hardware verification boundary:
 - The target board is not attached to this session. No claim is made that the image was flashed or that UART/AP/HTTP behavior was observed on physical hardware.
 - Fresh erase/flash, UART at 115200 baud, AP broadcast, and `/`, `/api/stats`, `/api/health` checks in the README remain release acceptance steps.
+
+## Decision matrix (moved here from README.md)
+
+| File | Decision | Reason |
+|---|---|---|
+| `Cargo.toml` | Keep / harden | Keep compatible ESP-IDF stack; `default-features=false`, `std` only on `esp-idf-sys`, `lto=false`, `strip=none` while boot investigation is active. |
+| `Cargo.lock` | Keep | Locked dependency truth for reproducible CI. |
+| `.cargo/config.toml` | Refactor | Keep Xtensa target and ldproxy; stage `partitions.csv` via documented `ESP_IDF_GLOB_*`, not depth-dependent relative paths. |
+| `build.rs` | Keep / guard | Verify inputs and track config changes; ESP-IDF environment setup remains owned by `esp-idf-sys`/`embuild`. |
+| `sdkconfig.defaults` | Refactor | Keep ESP32, 4 MB DIO/40 MHz, table offset `0x8000`, 16 KiB main stack; use staged CSV basename. |
+| `partitions.csv` | Keep | Keep NVS/otadata/OTA0/OTA1/storage/coredump addresses, especially `ota_0=0x20000`. |
+| `src/main.rs` | Refactor | Keep one explicit `app_main`, ROM first-byte diagnostics, panic hook, no-return lifecycle. |
+| `src/sys_stats.rs` | Keep / harden | Keep 32-bit-safe atomics and only known ESP-IDF APIs; no `AtomicI64` or unavailable chip-info API. |
+| `src/wifi.rs` | Keep | Preserve AP SSID/address, explicit netif/DHCP, ownership of NVS/event loop/netif/Wi-Fi. |
+| `src/web_server.rs` | Keep | Keep limits/routes and body check on reboot; retry at boot orchestration. |
+| `src/web_ui.rs` | Keep | UI remains embedded/offline; unrelated redesign rejected. |
+| `.github/workflows/build-esp32.yml` | Replace release logic | Keep image/container and build target; do not merge native CMake app as Rust app. Enforce ELF-symbol and payload gates. |
+| `README.md` | Replace stale flash guidance | Document ELF-vs-native-app distinction, offsets, AP/reboot security, and evidence needed. |
+
+## Rejected hypotheses / recurring errors (moved here from README.md)
+
+- **“`binstart` alone explains the returned app_main.”** Rejected as proven root cause. ESP-IDF `esp-idf-sys 0.36.1` source shows its `binstart` shim calls the compiler-generated C `main`; but the current lock disables default features and `main.rs` defines `app_main` directly. A returned-function log alone cannot prove a duplicate. CI must inspect symbol binding (`T` vs weak `W`) and the actual app bytes.
+- **“LTO/strip definitely removed startup.”** Rejected as evidenced cause. Current main branch already uses `lto=false`, `strip="none"`; the reported e7ce4b7 image still fails. We retain these conservative settings during proof, but they are not the identified image-provenance defect.
+- **“Raise main task stack or UART log level fixes the absent AP.”** Rejected as a root-cause fix. The ROM marker and diagnostics are useful to localize execution, but they cannot repair flashing the wrong app payload.
+- **`AtomicI64` on Xtensa.** Invalid hypothesis/API: 32-bit Xtensa does not promise 64-bit atomic operations; source uses `AtomicU32`/`AtomicBool` and wrapping arithmetic.
+- **`esp_chip_info` binding.** Rejected; current bindings omit it in this build configuration. Stats report revision as `null` rather than calling an unverified FFI.
+- **Partition CSV relative depth.** Rejected as robust. The prior six-parent path can break when the generated target directory layout changes. The documented `ESP_IDF_GLOB_PARTITIONS_*` copy into the IDF generated project makes the basename stable.
+- **`0xE9` at merged byte `0x0`.** Rejected: bootloader flash address is `0x1000`; raw image padding from address zero is not executable image header. Validate the two real image positions.
+- **OTA blank data file.** If ESP-IDF omits the all-`0xff` `ota_data_initial.bin`, leave the region erased. With no factory partition, ESP-IDF bootloader selects `ota_0`; app offset remains `0x20000`.

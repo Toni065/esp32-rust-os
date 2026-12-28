@@ -57,11 +57,17 @@ pub fn uptime_seconds() -> u64 {
     }
 }
 
-fn monotonic_seconds() -> u32 {
+/// Monotonic milliseconds since boot; the 32-bit counter wraps after ~49 days,
+/// which is harmless for cooldown work because only differences are used.
+pub fn monotonic_millis() -> u32 {
     let micros = unsafe { esp_idf_sys::esp_timer_get_time() };
-    let seconds = u64::try_from(micros).unwrap_or_default() / 1_000_000;
-    u32::try_from(seconds)
-        .unwrap_or_else(|_| u32::try_from(seconds % (u64::from(u32::MAX) + 1)).unwrap_or_default())
+    let millis = u64::try_from(micros).unwrap_or_default() / 1_000;
+    u32::try_from(millis)
+        .unwrap_or_else(|_| u32::try_from(millis % (u64::from(u32::MAX) + 1)).unwrap_or_default())
+}
+
+fn monotonic_seconds() -> u32 {
+    monotonic_millis() / 1_000
 }
 
 pub fn free_heap() -> u32 {
@@ -105,7 +111,7 @@ pub fn json() -> String {
     let minutes = (uptime / 60) % 60;
     let hours = uptime / 3600;
     format!(
-        "{{\"device\":\"ESP32-RustOS\",\"uptime_seconds\":{},\"uptime_s\":{},\"uptime\":\"{:02}:{:02}:{:02}\",\"free_heap_bytes\":{},\"free_heap\":{},\"min_free_heap_bytes\":{},\"ap_clients\":{},\"cores\":{},\"chip_revision\":null,\"wifi_mode\":\"{}\",\"ap_ssid\":\"{}\",\"ap_ip\":\"{}\"}}",
-        uptime, uptime, hours, minutes, seconds, free_heap(), free_heap(), minimum, connected_clients(), core_count, wifi_mode(), crate::config::AP_SSID, crate::config::AP_IPV4
+        "{{\"device\":\"ESP32-RustOS\",\"uptime_seconds\":{},\"uptime_s\":{},\"uptime\":\"{:02}:{:02}:{:02}\",\"free_heap_bytes\":{},\"free_heap\":{},\"min_free_heap_bytes\":{},\"ap_clients\":{},\"cores\":{},\"chip_revision\":null,\"wifi_mode\":\"{}\",\"ap_ssid\":\"{}\",\"ap_ip\":\"{}\",\"features\":{}}}",
+        uptime, uptime, hours, minutes, seconds, free_heap(), free_heap(), minimum, connected_clients(), core_count, wifi_mode(), crate::config::AP_SSID, crate::config::AP_IPV4, crate::config::features_json()
     )
 }

@@ -14,6 +14,33 @@ pub const WIFI_NVS_NAMESPACE: &str = "rustos";
 #[cfg(feature = "wifi-sta")]
 pub const WIFI_NVS_CREDENTIALS: &str = "sta_creds";
 
+/// Compiled feature set as a JSON array. The dashboard hides routes that are not
+/// part of this build instead of offering buttons that can only answer 404.
+/// `cfg!` keeps this free of serde_json, which is an optional dependency.
+pub fn features_json() -> String {
+    let mut out = String::from("[");
+    let mut written = 0usize;
+    for (enabled, name) in [
+        (cfg!(feature = "wifi-sta"), "wifi-sta"),
+        (cfg!(feature = "terminal"), "terminal"),
+        (cfg!(feature = "device-probe"), "device-probe"),
+        (cfg!(feature = "ble"), "ble"),
+    ] {
+        if !enabled {
+            continue;
+        }
+        if written > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        out.push_str(name);
+        out.push('"');
+        written += 1;
+    }
+    out.push(']');
+    out
+}
+
 /// Configuration sanity check. An empty password intentionally creates an open setup AP.
 pub fn validate() -> Result<(), &'static str> {
     if AP_SSID.is_empty() || AP_SSID.len() > 32 {

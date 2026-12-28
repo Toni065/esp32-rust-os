@@ -38,10 +38,6 @@ pub fn initialize() -> Result<Option<String>, &'static str> {
     Ok(Some(encoded))
 }
 
-pub fn authorize(host: Option<&str>, origin: Option<&str>, supplied: Option<&str>) -> bool {
-    authorize_with_session(host, origin, supplied, None, None)
-}
-
 pub fn authorize_with_session(
     host: Option<&str>,
     origin: Option<&str>,
