@@ -111,17 +111,7 @@ fn firmware_main() -> ! {
     rom_banner(b"[4/5] Wi-Fi AP\r\n\0");
     println!("[4/5] Wi-Fi AP");
     info!("[4/5] Starting Wi-Fi AP (driver retries internally)");
-    let wifi = match wifi::start_ap() {
-        Ok(wifi) => wifi,
-        Err(e) => {
-            error!("Wi-Fi AP failed after retries: {e}");
-            println!("[FATAL] Wi-Fi AP failed after retries: {e:?}");
-            loop {
-                thread::sleep(Duration::from_secs(10));
-            }
-        }
-    };
-    let wifi = Arc::new(Mutex::new(wifi));
+    let wifi = Arc::new(Mutex::new(start_wifi_or_restart()));
     sys_stats::mark_started();
     info!("AP active: SSID={} IP={}", config::AP_SSID, config::AP_IPV4);
     println!(
@@ -149,14 +139,43 @@ fn firmware_main() -> ! {
     }
     let _server = match server {
         Some(server) => server,
-        None => {
-            error!("HTTP server failed after retries; AP remains active");
-            loop {
-                thread::sleep(Duration::from_secs(10));
-            }
-        }
+        None => fatal_restart("HTTP server failed after every start attempt"),
     };
     info!("Dashboard at http://192.168.4.1; stats at /api/stats; health at /api/health");
+    loop {
+        thread::sleep(Duration::from_secs(60));
+    }
+}
+
+const BOOT_ATTEMPTS: u32 = 2;
+
+fn start_wifi_or_restart() -> wifi::RunningWifi {
+    for attempt in 1..=BOOT_ATTEMPTS {
+        match wifi::start_ap() {
+            Ok(wifi) => return wifi,
+            Err(error) => {
+                error!("Wi-Fi AP start attempt {attempt}/{BOOT_ATTEMPTS} failed: {error}");
+                println!("[BOOT] Wi-Fi AP start attempt {attempt}/{BOOT_ATTEMPTS} failed: {error}");
+                if attempt < BOOT_ATTEMPTS {
+                    thread::sleep(Duration::from_secs(u64::from(attempt) * 3));
+                }
+            }
+        }
+    }
+    fatal_restart("Wi-Fi AP failed after every boot attempt")
+}
+
+/// A device that never finishes startup is unreachable, so it can only be
+/// recovered by hand. Restarting turns a transient driver failure into a retry
+/// loop visible on UART instead of a silent hang.
+/// shortcut: bounded retries then reboot; add an NVS failure counter and an OTA
+/// rollback guard if a permanent boot loop is ever observed on hardware.
+fn fatal_restart(reason: &str) -> ! {
+    error!("{reason}; restarting in 5 s");
+    println!("[FATAL] {reason}; restarting in 5 s");
+    thread::sleep(Duration::from_secs(5));
+    unsafe { esp_idf_sys::esp_restart() };
+    #[allow(unreachable_code)]
     loop {
         thread::sleep(Duration::from_secs(60));
     }

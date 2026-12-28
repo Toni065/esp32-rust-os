@@ -4,8 +4,21 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   MCU: esp32
@@ -18,11 +31,20 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     container:
       image: espressif/idf-rust:esp32_latest
       options: --user root
     steps:
       - uses: actions/checkout@v4
+
+      - name: Format check (rustfmt)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')
+          rustup component add rustfmt --toolchain "$TOOLCHAIN"
+          cargo fmt --all -- --check
 
       - name: Cache ESP-IDF toolchain and Cargo registry
         uses: actions/cache@v4
@@ -31,7 +53,7 @@ jobs:
             .embuild
             /home/esp/.cargo/registry
             /home/esp/.cargo/git
-          key: esp32-idf-rust-v5.2.2-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'sdkconfig.defaults', 'partitions.csv', '.cargo/config.toml', 'build.rs') }}
+          key: esp32-idf-rust-v5.2.2-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'sdkconfig.defaults*', 'partitions.csv', '.cargo/config.toml', 'build.rs') }}
           restore-keys: |
             esp32-idf-rust-v5.2.2-${{ runner.os }}-
 

@@ -61,7 +61,10 @@ pub fn authorize_with_session(
             }
         }
     }
-    if !authorize_ap_origin(host, origin) {
+    // Bearer token: a custom header cannot be set cross-origin without CORS, so a
+    // missing `Origin` (which is every same-origin GET/HEAD the browser sends) is
+    // not evidence of a cross-site caller. Only a *present, foreign* origin is.
+    if crate::config::AP_PASSWORD.is_empty() || !origin_allowed {
         return false;
     }
     let Some(supplied) = supplied else {
@@ -170,12 +173,6 @@ pub fn status_json() -> String {
     format!(
         "{{\"access_mode\":\"{mode}\",\"management_enabled\":{management_enabled},\"pairing_required\":{management_enabled},\"session_ready\":{session_ready},\"token_ready\":{token_ready},\"token_delivery\":\"UART-fallback\"}}"
     )
-}
-
-pub fn authorize_ap_origin(host: Option<&str>, origin: Option<&str>) -> bool {
-    !crate::config::AP_PASSWORD.is_empty()
-        && authorize_ap_host(host)
-        && matches!(origin, Some("http://192.168.4.1" | "http://192.168.4.1:80"))
 }
 
 fn authorize_ap_host(host: Option<&str>) -> bool {

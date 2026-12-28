@@ -13,6 +13,10 @@ use std::{
 
 pub type RunningServer = EspHttpServer<'static>;
 const MAX_JSON_BODY: usize = 256;
+const MAX_PIN_BODY: usize = 64;
+const MAX_TERM_BODY: usize = 128;
+const REBOOT_CONFIRM: &[u8] = b"REBOOT";
+const CLEAR_CONFIRM: &[u8] = b"CLEAR";
 const MUTATION_COOLDOWN_MS: u128 = 500;
 
 static LAST_MUTATION: Mutex<Option<Instant>> = Mutex::new(None);
@@ -50,11 +54,62 @@ fn error_json(message: &str) -> String {
     format!("{{\"error\":\"{escaped}\"}}")
 }
 
+/// Bounded body read shared by every POST route.
+///
+/// `Content-Length` is rejected *before* any byte is consumed, so an oversized
+/// body can never leave a keep-alive connection desynchronised. `buf` must be one
+/// byte longer than `max`, otherwise "exactly at the limit" and "more than the
+/// limit" are indistinguishable on a body sent without `Content-Length`.
+fn read_body<R: Read>(
+    reader: &mut R,
+    declared_len: Option<usize>,
+    max: usize,
+    buf: &mut [u8],
+) -> Result<usize, BodyError> {
+    if declared_len.is_some_and(|len| len > max) {
+        return Err(BodyError::TooLarge);
+    }
+    let mut used = 0usize;
+    while used < buf.len() {
+        match reader.read(&mut buf[used..]) {
+            Ok(0) => break,
+            Ok(count) => used += count,
+            Err(_) => return Err(BodyError::Io),
+        }
+    }
+    if used > max {
+        return Err(BodyError::TooLarge);
+    }
+    if used == 0 {
+        return Err(BodyError::Empty);
+    }
+    Ok(used)
+}
+
+enum BodyError {
+    TooLarge,
+    Empty,
+    Io,
+}
+
+impl BodyError {
+    fn response(&self) -> (u16, &'static str) {
+        match self {
+            Self::TooLarge => (413, "{\"error\":\"body exceeds the endpoint limit\"}"),
+            Self::Empty => (400, "{\"error\":\"request body required\"}"),
+            Self::Io => (500, "{\"error\":\"request body read failed\"}"),
+        }
+    }
+}
+
 pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer, String> {
     let mut server = EspHttpServer::new(&Configuration {
         http_port: crate::config::HTTP_PORT,
         stack_size: 16384,
-        max_open_sockets: 4,
+        // A browser opens ~6 connections per host; 4 made lru_purge evict live
+        // dashboard sessions. LWIP_MAX_SOCKETS is 16, IDF keeps a few for DNS.
+        // shortcut: 8 sockets, raise only after measuring heap with two browsers.
+        max_open_sockets: 8,
         max_sessions: 16,
         session_timeout: Duration::from_secs(30 * 60),
         max_uri_handlers: 32,
@@ -124,19 +179,19 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                 let mut response = request.into_response(429, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"pairing rate limit\"}");
             }
-            let mut body = [0u8; 64];
-            let mut used = 0usize;
-            while used < body.len() {
-                let count = request.read(&mut body[used..])?;
-                if count == 0 {
-                    break;
+            let declared = request
+                .header("Content-Length")
+                .and_then(|value| value.parse::<usize>().ok());
+            let mut body = [0u8; MAX_PIN_BODY + 1];
+            let used = match read_body(&mut request, declared, MAX_PIN_BODY, &mut body) {
+                Ok(used) => used,
+                Err(error) => {
+                    let (status, message) = error.response();
+                    let mut response =
+                        request.into_response(status, Some("application/json"), &[])?;
+                    return response.write_all(message.as_bytes());
                 }
-                used += count;
-            }
-            if used == 0 || used > 64 {
-                let mut response = request.into_response(413, Some("application/json"), &[])?;
-                return response.write_all(b"{\"error\":\"pairing PIN too large\"}");
-            }
+            };
             let pin = match core::str::from_utf8(&body[..used]) {
                 Ok(pin) => pin,
                 Err(_) => {
@@ -221,16 +276,20 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                 let mut response = request.into_response(429, Some("application/json"), &[])?;
                 return response.write_all(b"{\"error\":\"mutation rate limit\"}");
             }
-            let mut body = [0u8; 7];
-            let mut used = 0;
-            while used < body.len() {
-                let count = request.read(&mut body[used..])?;
-                if count == 0 {
-                    break;
+            let declared = request
+                .header("Content-Length")
+                .and_then(|value| value.parse::<usize>().ok());
+            let mut body = [0u8; REBOOT_CONFIRM.len() + 1];
+            let used = match read_body(&mut request, declared, REBOOT_CONFIRM.len(), &mut body) {
+                Ok(used) => used,
+                Err(error) => {
+                    let (status, message) = error.response();
+                    let mut response =
+                        request.into_response(status, Some("application/json"), &[])?;
+                    return response.write_all(message.as_bytes());
                 }
-                used += count;
-            }
-            if used != b"REBOOT".len() || &body[..used] != b"REBOOT" {
+            };
+            if &body[..used] != REBOOT_CONFIRM {
                 let mut response = request.into_response(400, Some("text/plain"), &[])?;
                 return response.write_all(b"POST body must be REBOOT");
             }
@@ -326,20 +385,19 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     let mut response = request.into_response(429, Some("application/json"), &[])?;
                     return response.write_all(b"{\"error\":\"mutation rate limit\"}");
                 }
+                let declared = request
+                    .header("Content-Length")
+                    .and_then(|value| value.parse::<usize>().ok());
                 let mut body = [0u8; MAX_JSON_BODY + 1];
-                let mut used = 0usize;
-                loop {
-                    if used > MAX_JSON_BODY {
+                let used = match read_body(&mut request, declared, MAX_JSON_BODY, &mut body) {
+                    Ok(used) => used,
+                    Err(error) => {
+                        let (status, message) = error.response();
                         let mut response =
-                            request.into_response(413, Some("application/json"), &[])?;
-                        return response.write_all(b"{\"error\":\"body too large\"}");
+                            request.into_response(status, Some("application/json"), &[])?;
+                        return response.write_all(message.as_bytes());
                     }
-                    let count = request.read(&mut body[used..])?;
-                    if count == 0 {
-                        break;
-                    }
-                    used += count;
-                }
+                };
                 let payload: serde_json::Value = match serde_json::from_slice(&body[..used]) {
                     Ok(value) => value,
                     Err(_) => {
@@ -421,16 +479,21 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     let mut response = request.into_response(429, Some("application/json"), &[])?;
                     return response.write_all(b"{\"error\":\"mutation rate limit\"}");
                 }
-                let mut body = [0u8; 6];
-                let mut used = 0;
-                while used < body.len() {
-                    let count = request.read(&mut body[used..])?;
-                    if count == 0 {
-                        break;
+                let declared = request
+                    .header("Content-Length")
+                    .and_then(|value| value.parse::<usize>().ok());
+                let mut body = [0u8; CLEAR_CONFIRM.len() + 1];
+                let used = match read_body(&mut request, declared, CLEAR_CONFIRM.len(), &mut body)
+                {
+                    Ok(used) => used,
+                    Err(error) => {
+                        let (status, message) = error.response();
+                        let mut response =
+                            request.into_response(status, Some("application/json"), &[])?;
+                        return response.write_all(message.as_bytes());
                     }
-                    used += count;
-                }
-                if used != b"CLEAR".len() || &body[..used] != b"CLEAR" {
+                };
+                if &body[..used] != CLEAR_CONFIRM {
                     let mut response = request.into_response(400, Some("text/plain"), &[])?;
                     return response.write_all(b"POST body must be CLEAR");
                 }
@@ -478,6 +541,16 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
     #[cfg(feature = "ble")]
     server
         .fn_handler("/api/bt/scan", Method::Post, |request| {
+            if !crate::security::authorize_with_session(
+                request.header("Host"),
+                request.header("Origin"),
+                request.header("X-RustOS-Token"),
+                request.header("X-RustOS-Session"),
+                request.header("Cookie"),
+            ) {
+                let mut response = request.into_response(403, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"management authorization required\"}");
+            }
             let body = crate::bt::scan_json().unwrap_or_else(|e| error_json(e));
             let mut response = request.into_response(503, Some("application/json"), &[])?;
             response.write_all(body.as_bytes())
@@ -487,6 +560,16 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
     #[cfg(feature = "ble")]
     server
         .fn_handler("/api/bt/advertise", Method::Post, |request| {
+            if !crate::security::authorize_with_session(
+                request.header("Host"),
+                request.header("Origin"),
+                request.header("X-RustOS-Token"),
+                request.header("X-RustOS-Session"),
+                request.header("Cookie"),
+            ) {
+                let mut response = request.into_response(403, Some("application/json"), &[])?;
+                return response.write_all(b"{\"error\":\"management authorization required\"}");
+            }
             let body = crate::bt::advertise()
                 .map(|_| "{\"status\":\"unavailable\"}".to_owned())
                 .unwrap_or_else(|e| error_json(e));
@@ -515,24 +598,19 @@ pub fn start(wifi: Arc<Mutex<crate::wifi::RunningWifi>>) -> Result<RunningServer
                     let mut response = request.into_response(429, Some("application/json"), &[])?;
                     return response.write_all(b"{\"error\":\"terminal rate limit\"}");
                 }
-                let mut body = [0u8; 129];
-                let mut used = 0usize;
-                loop {
-                    if used == body.len() {
+                let declared = request
+                    .header("Content-Length")
+                    .and_then(|value| value.parse::<usize>().ok());
+                let mut body = [0u8; MAX_TERM_BODY + 1];
+                let used = match read_body(&mut request, declared, MAX_TERM_BODY, &mut body) {
+                    Ok(used) => used,
+                    Err(error) => {
+                        let (status, message) = error.response();
                         let mut response =
-                            request.into_response(413, Some("application/json"), &[])?;
-                        return response.write_all(b"{\"error\":\"command too large\"}");
+                            request.into_response(status, Some("application/json"), &[])?;
+                        return response.write_all(message.as_bytes());
                     }
-                    let count = request.read(&mut body[used..])?;
-                    if count == 0 {
-                        break;
-                    }
-                    used += count;
-                }
-                if used == 0 || used > 128 {
-                    let mut response = request.into_response(400, Some("application/json"), &[])?;
-                    return response.write_all(b"{\"error\":\"command must be 1..128 bytes\"}");
-                }
+                };
                 let command = match core::str::from_utf8(&body[..used]) {
                     Ok(line) => line,
                     Err(_) => {
