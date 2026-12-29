@@ -88,6 +88,7 @@ impl RunningWifi {
             Ok(Configuration::Mixed(_, _)) => ("APSTA", String::new()),
             Ok(Configuration::AccessPoint(_)) => ("AP", String::new()),
             Ok(Configuration::Client(_)) => ("STA", String::new()),
+            Ok(Configuration::None) => ("none", String::new()),
             Err(_) => ("unknown", String::new()),
         };
         let sta_ip = if connected {
