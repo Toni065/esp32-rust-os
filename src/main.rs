@@ -5,6 +5,7 @@ mod bt;
 mod config;
 #[cfg(feature = "device-probe")]
 mod device_probe;
+mod events;
 mod protocol;
 mod security;
 mod sys_stats;
@@ -62,19 +63,10 @@ pub extern "C" fn app_main() {
     std::panic::set_hook(Box::new(panic_hook));
     EspLogger::initialize_default();
     log::set_max_level(LevelFilter::Info);
-    match security::initialize() {
-        Ok(Some(token)) => {
-            println!("[SECURITY][PAIRING-TOKEN-BEGIN]");
-            println!("X-RustOS-Token={token}");
-            println!("[SECURITY][PAIRING-TOKEN-END]");
-        }
-        Ok(None) => println!(
-            "[SECURITY] management mutations disabled: configure RUSTOS_AP_PASSWORD at build time"
-        ),
-        Err(error) => {
-            error!("Management security initialization failed: {error}");
-        }
+    if let Err(error) = security::initialize() {
+        error!("Dashboard login initialization failed: {error}");
     }
+    events::record("boot", "app_main reached");
     info!("Starting Rust-OS; ESP-IDF entrypoint reached");
     firmware_main();
 }
@@ -114,11 +106,12 @@ fn firmware_main() -> ! {
     info!("[4/5] Starting Wi-Fi AP (driver retries internally)");
     let wifi = Arc::new(Mutex::new(start_wifi_or_restart()));
     sys_stats::mark_started();
-    info!("AP active: SSID={} IP={}", config::AP_SSID, config::AP_IPV4);
+    info!("Hotspot active: SSID={} IP={}", config::AP_SSID, config::AP_IPV4);
     println!(
-        "[Rust-OS] AP active: SSID={} IP={}",
+        "[Rust-OS] hotspot active: SSID={} IP={} login owner={}",
         config::AP_SSID,
-        config::AP_IPV4
+        config::AP_IPV4,
+        config::OWNER
     );
 
     info!("[5/5] HTTP Server");
@@ -140,7 +133,8 @@ fn firmware_main() -> ! {
         Some(server) => server,
         None => fatal_restart("HTTP server failed after every start attempt"),
     };
-    info!("Dashboard at http://192.168.4.1; stats at /api/stats; health at /api/health");
+    events::record("http", "dashboard listening on 192.168.4.1");
+    info!("Dashboard at http://192.168.4.1 (login) ; events at /api/events");
     loop {
         thread::sleep(Duration::from_secs(60));
     }

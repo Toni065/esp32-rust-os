@@ -31,7 +31,10 @@ impl Terminal {
             let _ = self.history.push_back(saved);
         }
         match line {
-            "help" => "help | status | heap | wifi | netif | gpio | bt | reboot confirm".to_owned(),
+            "help" => {
+                "help | status | heap | wifi | netif | gpio | bt | events | reboot confirm"
+                    .to_owned()
+            }
             "status" => crate::sys_stats::json(),
             "heap" => format!(
                 "free={} min_free={}",
@@ -39,6 +42,7 @@ impl Terminal {
                 unsafe { esp_idf_sys::esp_get_minimum_free_heap_size() }
             ),
             "wifi" | "wifi status" | "netif" => wifi.status_json(),
+            "events" | "log" | "dmesg" => crate::events::tail(12),
             "gpio" | "gpio status" => {
                 "GPIO is read-only; no board pin map or writes enabled".to_owned()
             }

@@ -1,5 +1,7 @@
 use embedded_svc::ipv4::{Configuration as IpConfiguration, Mask, RouterConfiguration, Subnet};
-use embedded_svc::wifi::{AccessPointConfiguration, AuthMethod, Configuration};
+use embedded_svc::wifi::{
+    AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration,
+};
 use esp_idf_hal::peripherals::Peripherals;
 use esp_idf_svc::{
     eventloop::EspSystemEventLoop,
@@ -9,10 +11,30 @@ use esp_idf_svc::{
 };
 use std::{net::Ipv4Addr, thread, time::Duration};
 
+/// The driver comes up as `sta + softAP` once and stays there for the whole boot.
+///
+/// Every earlier version switched mode at runtime (`ap` -> `sta+softAP` -> `ap`)
+/// around each scan and connect. Each switch stops the radio, which deauthenticates
+/// the client whose HTTP request is still in flight: `wifi:mode : sta + softAP`,
+/// then `station ... leave`, then `wifi:mode : softAP`, then
+/// `httpd_sock_err: error in send : 104`. The dashboard disappeared, the hotspot
+/// looked dead, and the scan reply never arrived. Keeping one mode for the whole
+/// boot removes the cause instead of hiding it with retries.
 pub struct RunningWifi {
     _sysloop: EspSystemEventLoop,
     _nvs: EspDefaultNvsPartition,
     _wifi: EspWifi<'static>,
+    /// Set while a STA connection attempt is in flight. The attempt is started by
+    /// one request and finished by later `/api/wifi/status` polls, because the
+    /// reply to the request that starts it must leave the device before the radio
+    /// can rescan channels.
+    #[cfg(feature = "wifi-sta")]
+    attempt: Option<Attempt>,
+}
+
+#[cfg(feature = "wifi-sta")]
+struct Attempt {
+    deadline: std::time::Instant,
 }
 
 fn ap_configuration() -> Result<AccessPointConfiguration, anyhow_free::Error> {
@@ -35,14 +57,38 @@ fn ap_configuration() -> Result<AccessPointConfiguration, anyhow_free::Error> {
     })
 }
 
+#[cfg(feature = "wifi-sta")]
+fn client_configuration(
+    ssid: &str,
+    password: &str,
+) -> Result<ClientConfiguration, anyhow_free::Error> {
+    Ok(ClientConfiguration {
+        ssid: ssid
+            .try_into()
+            .map_err(|_| anyhow_free::Error::Static("invalid STA SSID"))?,
+        password: password
+            .try_into()
+            .map_err(|_| anyhow_free::Error::Static("invalid STA password"))?,
+        auth_method: if password.is_empty() {
+            AuthMethod::None
+        } else {
+            AuthMethod::WPA2Personal
+        },
+        ..Default::default()
+    })
+}
+
 impl RunningWifi {
     pub fn status_json(&self) -> String {
         let connected = self._wifi.driver().is_sta_connected().unwrap_or(false);
-        let mode = match self._wifi.get_configuration() {
-            Ok(Configuration::AccessPoint(_)) => "AP",
-            Ok(Configuration::Client(_)) => "STA",
-            Ok(Configuration::Mixed(_, _)) => "APSTA",
-            _ => "unknown",
+        let (mode, sta_ssid) = match self._wifi.get_configuration() {
+            Ok(Configuration::Mixed(client, _)) if !client.ssid.is_empty() => {
+                ("APSTA", String::from(client.ssid.as_str()))
+            }
+            Ok(Configuration::Mixed(_, _)) => ("APSTA", String::new()),
+            Ok(Configuration::AccessPoint(_)) => ("AP", String::new()),
+            Ok(Configuration::Client(_)) => ("STA", String::new()),
+            Err(_) => ("unknown", String::new()),
         };
         let sta_ip = if connected {
             self._wifi
@@ -58,172 +104,171 @@ impl RunningWifi {
         } else {
             0
         };
+        #[cfg(feature = "wifi-sta")]
+        let connecting = self.attempt.is_some();
+        #[cfg(not(feature = "wifi-sta"))]
+        let connecting = false;
         format!(
-            "{{\"mode\":\"{mode}\",\"ap_ssid\":\"{}\",\"ap_ip\":\"{}\",\"sta_connected\":{},\"sta_ip\":\"{}\",\"rssi_dbm\":{},\"password_redacted\":true}}",
+            "{{\"mode\":\"{mode}\",\"ap_ssid\":\"{}\",\"ap_ip\":\"{}\",\"ap_open\":{},\"sta_connected\":{},\"sta_ip\":\"{sta_ip}\",\"sta_ssid\":\"{}\",\"client_configured\":{},\"connecting\":{connecting},\"rssi_dbm\":{rssi},\"password_redacted\":true}}",
             crate::config::AP_SSID,
             crate::config::AP_IPV4,
+            crate::config::ap_is_open(),
             connected,
-            sta_ip,
-            rssi,
+            crate::protocol::escape_json(&sta_ssid),
+            !sta_ssid.is_empty(),
         )
     }
 
+    /// Scans on the live APSTA driver. No mode switch, no `stop()`: see the
+    /// `RunningWifi` comment for what that used to do to the operator's session.
     #[cfg(feature = "wifi-sta")]
     pub fn scan_json(&mut self) -> Result<String, anyhow_free::Error> {
-        let previous = self
+        match self._wifi.get_configuration() {
+            Ok(Configuration::Mixed(_, _)) => {}
+            Ok(_) => {
+                return Err(anyhow_free::Error::Static(
+                    "Wi-Fi driver is not in APSTA mode; restart the device",
+                ))
+            }
+            Err(e) => return Err(anyhow_free::Error::Owned(format!("read Wi-Fi mode: {e}"))),
+        }
+        let (aps, count) = self
             ._wifi
-            .get_configuration()
-            .map_err(|e| anyhow_free::Error::Owned(format!("read Wi-Fi mode: {e}")))?;
-        self._wifi
-            .set_configuration(&Configuration::Mixed(
-                embedded_svc::wifi::ClientConfiguration::default(),
-                ap_configuration()?,
-            ))
-            .map_err(|e| anyhow_free::Error::Owned(format!("enable APSTA for scan: {e}")))?;
-        let scan = self._wifi.scan_n::<16>();
-        let restore = self._wifi.set_configuration(&previous);
-        let (aps, count) = match (scan, restore) {
-            (Ok(result), Ok(())) => result,
-            (Err(scan_error), Ok(())) => {
-                return Err(anyhow_free::Error::Owned(format!(
-                    "Wi-Fi scan: {scan_error}"
-                )))
-            }
-            (Ok(_), Err(restore_error)) => {
-                return Err(anyhow_free::Error::Owned(format!(
-                    "restore Wi-Fi mode after scan: {restore_error}"
-                )))
-            }
-            (Err(scan_error), Err(restore_error)) => {
-                return Err(anyhow_free::Error::Owned(format!(
-                    "Wi-Fi scan failed: {scan_error}; restore mode failed: {restore_error}"
-                )))
-            }
-        };
+            .scan_n::<16>()
+            .map_err(|e| anyhow_free::Error::Owned(format!("Wi-Fi scan: {e}")))?;
         let mut networks = Vec::with_capacity(count);
         for ap in aps.iter().take(count) {
-            networks.push(serde_json::json!({
-                "ssid": ap.ssid.as_str(),
-                "channel": ap.channel,
-                "signal_strength": ap.signal_strength,
-                "auth_method": format!("{:?}", ap.auth_method),
-            }));
+            networks.push(format!(
+                "{{\"ssid\":\"{}\",\"channel\":{},\"signal_strength\":{},\"auth_method\":\"{}\",\"secure\":{}}}",
+                crate::protocol::escape_json(ap.ssid.as_str()),
+                ap.channel,
+                ap.signal_strength,
+                crate::protocol::escape_json(&format!("{:?}", ap.auth_method)),
+                !matches!(ap.auth_method, AuthMethod::None),
+            ));
         }
-        Ok(serde_json::json!({"count": networks.len(), "networks": networks}).to_string())
+        crate::events::record("wifi", &format!("scan found {count} networks"));
+        Ok(format!(
+            "{{\"count\":{},\"networks\":[{}]}}",
+            networks.len(),
+            networks.join(",")
+        ))
     }
 
+    /// Starts a STA connection and returns immediately.
+    ///
+    /// The result is observed by later `/api/wifi/status` polls (`tick()`), not by
+    /// this call: on a single radio the softAP has to follow the STA channel, so a
+    /// successful connect can drop the very client that asked for it for a second
+    /// or two. Answering first and reporting afterwards keeps the reply alive and
+    /// keeps the hotspot serving instead of holding the Wi-Fi lock for 30 s.
     #[cfg(feature = "wifi-sta")]
-    pub fn connect_client(
+    pub fn connect_begin(
         &mut self,
         ssid: &str,
         password: &str,
-        mode: &str,
-        timeout_ms: u32,
         persist: bool,
     ) -> Result<String, anyhow_free::Error> {
         crate::protocol::validate_credentials(ssid, password)
             .map_err(anyhow_free::Error::Static)?;
-        if !(1..=30_000).contains(&timeout_ms) {
-            return Err(anyhow_free::Error::Static("timeout_ms must be 1 to 30000"));
-        }
-        if mode != "apsta" {
-            return Err(anyhow_free::Error::Static(
-                "only apsta mode is supported by remote management",
-            ));
-        }
-        let client_ssid: heapless::String<32> = ssid
-            .try_into()
-            .map_err(|_| anyhow_free::Error::Static("invalid STA SSID"))?;
-        let client_password: heapless::String<64> = password
-            .try_into()
-            .map_err(|_| anyhow_free::Error::Static("invalid STA password"))?;
-        let client_conf = embedded_svc::wifi::ClientConfiguration {
-            ssid: client_ssid,
-            password: client_password,
-            auth_method: if password.is_empty() {
-                AuthMethod::None
-            } else {
-                AuthMethod::WPA2Personal
-            },
-            ..Default::default()
-        };
-        let configuration = Configuration::Mixed(client_conf, ap_configuration()?);
-        // Reconfigure in place first: the response to this request is travelling
-        // over the AP this call is changing, so a stop/start cycle drops it and
-        // the caller sees a network error on success. Only fall back to the
-        // destructive sequence if the driver refuses the mode change while
-        // started.
-        // shortcut: in-place APSTA, upgrade to a worker thread + polled status if
-        // the driver is later found to reject in-place mode changes on hardware.
-        let config_error = if self._wifi.set_configuration(&configuration).is_ok() {
-            None
-        } else {
-            match self._wifi.stop() {
-                Ok(()) => self._wifi.set_configuration(&configuration).err(),
-                Err(stop_error) => {
-                    let fallback = self.restore_ap();
-                    return Err(anyhow_free::Error::Owned(format!(
-                        "Wi-Fi stop: {stop_error}; AP fallback: {}",
-                        fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
-                    )));
+        // Saved before the attempt so the profile survives a reboot even if the
+        // link drops mid-handshake; a bad profile is removable from the dashboard.
+        let saved = if persist {
+            match self.save_credentials(ssid, password) {
+                Ok(()) => true,
+                Err(error) => {
+                    log::warn!("Could not save Wi-Fi credentials: {error}");
+                    false
                 }
             }
+        } else {
+            false
         };
-        if let Some(error) = config_error {
-            let fallback = self.restore_ap();
-            return Err(anyhow_free::Error::Owned(format!(
-                "Wi-Fi configuration: {error}; AP fallback: {}",
-                fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
-            )));
-        }
+        self.apply_client(client_configuration(ssid, password)?)?;
         if !self
             ._wifi
             .is_started()
             .map_err(|e| anyhow_free::Error::Owned(format!("check Wi-Fi state: {e}")))?
         {
-            if let Err(error) = self._wifi.start() {
-                let fallback = self.restore_ap();
-                return Err(anyhow_free::Error::Owned(format!(
-                    "Wi-Fi start: {error}; AP fallback: {}",
-                    fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
-                )));
-            }
+            self._wifi
+                .start()
+                .map_err(|e| anyhow_free::Error::Owned(format!("Wi-Fi start: {e}")))?;
         }
         if let Err(error) = self._wifi.connect() {
-            let fallback = self.restore_ap();
-            return Err(anyhow_free::Error::Owned(format!(
-                "STA connect start: {error}; AP fallback: {}",
-                fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
-            )));
+            return Err(self.revert_after(format!("STA connect start: {error}")));
         }
+        self.attempt = Some(Attempt {
+            deadline: std::time::Instant::now() + Duration::from_secs(45),
+        });
+        crate::events::record("wifi", &format!("connecting to {ssid}"));
+        Ok(format!(
+            "{{\"status\":\"connecting\",\"mode\":\"apsta\",\"ssid\":\"{}\",\"ssid_saved\":{saved}}}",
+            crate::protocol::escape_json(ssid),
+        ))
+    }
 
-        let deadline =
-            std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms as u64);
-        while std::time::Instant::now() < deadline {
-            let connected = self._wifi.driver().is_sta_connected().unwrap_or(false);
-            let has_ip = self
-                ._wifi
-                .sta_netif()
-                .get_ip_info()
-                .map(|info| !info.ip.is_unspecified())
-                .unwrap_or(false);
-            if connected && has_ip {
-                if persist {
-                    self.save_credentials(ssid, password)?;
-                }
-                crate::sys_stats::set_wifi_mode(crate::sys_stats::WifiMode::ApSta);
-                return Ok(serde_json::json!({
-                    "status":"connected","mode":"apsta","ssid_saved":persist
-                })
-                .to_string());
-            }
-            thread::sleep(Duration::from_millis(250));
+    /// Finishes or abandons a pending connection attempt. Called from the status
+    /// route, so an attempt ends even when the operator closes the tab.
+    #[cfg(feature = "wifi-sta")]
+    pub fn tick(&mut self) {
+        let Some(deadline) = self.attempt.as_ref().map(|attempt| attempt.deadline) else {
+            return;
+        };
+        let connected = self._wifi.driver().is_sta_connected().unwrap_or(false);
+        let has_ip = self
+            ._wifi
+            .sta_netif()
+            .get_ip_info()
+            .map(|info| !info.ip.is_unspecified())
+            .unwrap_or(false);
+        if connected && has_ip {
+            self.attempt = None;
+            crate::events::record("wifi", "STA connected");
+            return;
         }
-        let fallback = self.restore_ap();
-        Err(anyhow_free::Error::Owned(format!(
-            "STA connection timed out; AP fallback: {}",
-            fallback.map_or_else(|e| e.to_string(), |_| "restored".to_owned())
-        )))
+        if std::time::Instant::now() < deadline {
+            return;
+        }
+        self.attempt = None;
+        crate::events::record("wifi", "connect timed out; STA half reset, hotspot kept");
+        if let Err(error) = self.revert_client() {
+            log::warn!("Could not reset the STA half after a timeout: {error}");
+        }
+    }
+
+    /// Applies a STA half and keeps the AP half untouched.
+    #[cfg(feature = "wifi-sta")]
+    fn apply_client(&mut self, client: ClientConfiguration) -> Result<(), anyhow_free::Error> {
+        self._wifi
+            .set_configuration(&Configuration::Mixed(client, ap_configuration()?))
+            .map_err(|e| anyhow_free::Error::Owned(format!("Wi-Fi APSTA configuration: {e}")))?;
+        crate::sys_stats::set_wifi_mode(crate::sys_stats::WifiMode::ApSta);
+        Ok(())
+    }
+
+    /// Drops the STA half while the AP keeps serving the dashboard.
+    #[cfg(feature = "wifi-sta")]
+    fn revert_client(&mut self) -> Result<(), anyhow_free::Error> {
+        let _ = self._wifi.disconnect();
+        self.apply_client(ClientConfiguration::default())
+    }
+
+    #[cfg(feature = "wifi-sta")]
+    fn revert_after(&mut self, reason: String) -> anyhow_free::Error {
+        match self.revert_client() {
+            Ok(()) => anyhow_free::Error::Owned(format!("{reason}; hotspot stays up")),
+            Err(restore) => anyhow_free::Error::Owned(format!(
+                "{reason}; hotspot still up but STA reset failed: {restore}"
+            )),
+        }
+    }
+
+    /// Stops trying the current network without forgetting it.
+    #[cfg(feature = "wifi-sta")]
+    pub fn disconnect_client(&mut self) -> Result<String, anyhow_free::Error> {
+        self.revert_client()?;
+        crate::events::record("wifi", "STA disconnected by operator");
+        Ok("{\"status\":\"disconnected\",\"mode\":\"apsta\"}".to_owned())
     }
 
     #[cfg(feature = "wifi-sta")]
@@ -275,26 +320,24 @@ impl RunningWifi {
         nvs.remove(crate::config::WIFI_NVS_CREDENTIALS)
             .map_err(|e| anyhow_free::Error::Owned(format!("clear Wi-Fi credentials: {e}")))?;
         drop(nvs);
-        self.restore_ap()
+        crate::events::record("wifi", "saved credentials cleared");
+        self.revert_client()
     }
 
+    /// Boot-time reconnect. Non-blocking like a dashboard request, so a saved
+    /// network that no longer answers cannot delay the HTTP server's start.
     #[cfg(feature = "wifi-sta")]
-    fn restore_ap(&mut self) -> Result<(), anyhow_free::Error> {
-        let _ = self._wifi.disconnect();
-        crate::sys_stats::set_wifi_mode(crate::sys_stats::WifiMode::Ap);
-        self._wifi
-            .set_configuration(&Configuration::AccessPoint(ap_configuration()?))
-            .map_err(|e| anyhow_free::Error::Owned(format!("restore AP configuration: {e}")))?;
-        if !self
-            ._wifi
-            .is_started()
-            .map_err(|e| anyhow_free::Error::Owned(format!("check Wi-Fi state: {e}")))?
-        {
-            self._wifi
-                .start()
-                .map_err(|e| anyhow_free::Error::Owned(format!("restore AP start: {e}")))?;
+    fn reconnect_saved(&mut self) {
+        match self.saved_credentials() {
+            Ok(Some((ssid, password))) => {
+                crate::events::record("wifi", &format!("reconnecting saved network {ssid}"));
+                if let Err(error) = self.connect_begin(&ssid, &password, false) {
+                    log::warn!("Saved Wi-Fi did not connect; hotspot keeps serving: {error}");
+                }
+            }
+            Ok(None) => crate::events::record("wifi", "no saved STA network"),
+            Err(error) => log::warn!("Saved Wi-Fi credentials are unavailable: {error}"),
         }
-        Ok(())
     }
 }
 
@@ -332,8 +375,12 @@ pub fn start_ap() -> anyhow_free::Result<RunningWifi> {
         .map_err(|e| anyhow_free::Error::Owned(format!("AP netif replacement: {e}")))?;
     drop(old_ap_netif);
 
-    wifi.set_configuration(&Configuration::AccessPoint(ap_configuration()?))
-        .map_err(|e| anyhow_free::Error::Owned(format!("AP configuration: {e}")))?;
+    // Configure APSTA before the first start: the mode is then fixed for this boot.
+    wifi.set_configuration(&Configuration::Mixed(
+        ClientConfiguration::default(),
+        ap_configuration()?,
+    ))
+    .map_err(|e| anyhow_free::Error::Owned(format!("APSTA configuration: {e}")))?;
 
     let mut last_error = None;
     for attempt in 1..=3 {
@@ -343,24 +390,20 @@ pub fn start_ap() -> anyhow_free::Result<RunningWifi> {
                     _sysloop: sysloop,
                     _nvs: nvs,
                     _wifi: wifi,
+                    #[cfg(feature = "wifi-sta")]
+                    attempt: None,
                 };
-                crate::sys_stats::set_wifi_mode(crate::sys_stats::WifiMode::Ap);
+                crate::sys_stats::set_wifi_mode(crate::sys_stats::WifiMode::ApSta);
+                crate::events::record(
+                    "wifi",
+                    &format!(
+                        "APSTA up: AP {} at {}",
+                        crate::config::AP_SSID,
+                        crate::config::AP_IPV4
+                    ),
+                );
                 #[cfg(feature = "wifi-sta")]
-                match running.saved_credentials() {
-                    Ok(Some((ssid, password))) => {
-                        if let Err(error) =
-                            running.connect_client(&ssid, &password, "apsta", 6000, false)
-                        {
-                            log::warn!("Saved Wi-Fi credentials did not connect; AP remains active: {error}");
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        log::warn!(
-                            "Saved Wi-Fi credentials are unavailable; AP remains active: {error}"
-                        );
-                    }
-                }
+                running.reconnect_saved();
                 return Ok(running);
             }
             Err(e) => {
