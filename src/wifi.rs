@@ -145,7 +145,7 @@ impl RunningWifi {
                 ap.channel,
                 ap.signal_strength,
                 crate::protocol::escape_json(&format!("{:?}", ap.auth_method)),
-                !matches!(ap.auth_method, AuthMethod::None),
+                !matches!(ap.auth_method, None | Some(AuthMethod::None)),
             ));
         }
         crate::events::record("wifi", &format!("scan found {count} networks"));
