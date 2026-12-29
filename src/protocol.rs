@@ -9,7 +9,7 @@
 //! `Cargo.lock` (the CI build uses `--locked`).
 
 pub const MAX_JSON_BODY: usize = 256;
-pub const MAX_PIN_BODY: usize = 64;
+pub const MAX_LOGIN_BODY: usize = 160;
 pub const MAX_TERM_BODY: usize = 128;
 pub const MAX_SSID: usize = 32;
 pub const MAX_PASSWORD: usize = 63;
@@ -40,6 +40,23 @@ pub fn constant_time_eq(expected: &[u8], supplied: &[u8]) -> bool {
         .zip(supplied)
         .fold(0u8, |diff, (left, right)| diff | (left ^ right))
         == 0
+}
+
+/// Escaped body of a JSON string (no surrounding quotes).
+pub fn escape_json(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len() + 8);
+    for ch in input.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            c if c.is_control() => escaped.push(' '),
+            c => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 /// A 32-character lowercase-hex session token.
@@ -132,6 +149,16 @@ mod tests {
         assert!(!is_session_token("0123456789ABCDEF0123456789abcdef"));
         assert!(!is_session_token("0123456789abcdef"));
         assert!(!is_session_token("0123456789abcdef0123456789abcdeg"));
+    }
+
+    #[test]
+    fn json_escaping_handles_quotes_and_controls() {
+        assert_eq!(escape_json("plain"), "plain");
+        assert_eq!(escape_json("a\"b"), "a\\\"b");
+        assert_eq!(escape_json("a\\b"), "a\\\\b");
+        assert_eq!(escape_json("line\nbreak"), "line\\nbreak");
+        assert_eq!(escape_json("tab\there"), "tab\\there");
+        assert_eq!(escape_json("bell\u{7}"), "bell ");
     }
 
     #[test]

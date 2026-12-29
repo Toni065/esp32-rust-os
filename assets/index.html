@@ -1,176 +1,1205 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0f1115">
-<title>Rust-OS · ESP32</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>RustOS · ESP32</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M9 21V11h7a4 4 0 0 1 0 8h-3l4 4' stroke='%2338bdf8' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-:root{color-scheme:dark;--bg:#0f1115;--panel:#171b22;--line:#29313c;--cyan:#00e5ff;--muted:#92a0ae;--green:#66e3a4}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% -15%,#103039 0,transparent 45%),var(--bg);color:#edf5fa;font:15px system-ui,sans-serif}.wrap{max-width:980px;margin:auto;padding:24px 16px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border:1px solid #176b78;border-radius:13px;display:grid;place-items:center;color:var(--cyan);font-weight:800;font-family:monospace}.eyebrow{color:var(--cyan);font:12px monospace;letter-spacing:.16em;text-transform:uppercase}h1{font-size:23px;margin:2px 0}p{color:var(--muted);margin:7px 0}.badge{border:1px solid #245441;border-radius:99px;padding:8px 12px;color:var(--green);font:12px monospace}.hero{margin:20px 0 14px;padding:18px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(120deg,#141d24,#151920);display:flex;justify-content:space-between;align-items:center;gap:14px}.hero strong{font:20px monospace}.hero small{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.card{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:16px;margin:12px 0}.label{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.12em}.value{margin-top:12px;font:22px ui-monospace,monospace;overflow-wrap:anywhere}.unit{font-size:13px;color:var(--muted)}.footer{margin-top:18px;padding:12px;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}.dot{display:inline-block;width:8px;height:8px;background:var(--green);border-radius:50%;margin-right:7px}.error{color:#ff8e8e}.tabs{display:flex;gap:7px;overflow:auto;margin:18px 0}.tabs button,button{padding:10px 13px;border:1px solid #176b78;border-radius:9px;background:#12242a;color:#00e5ff;font:13px monospace;cursor:pointer}.tabs button.active{background:#16404a}.field{width:100%;padding:10px;background:#0f1115;border:1px solid var(--line);border-radius:8px;color:#edf5fa}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.row>*{flex:1;min-width:130px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:330px;overflow:auto;background:#0b0d11;border:1px solid var(--line);padding:12px;border-radius:8px;color:#bcecf0}label{display:block;color:var(--muted);font-size:12px;margin:8px 0 4px}@media(max-width:560px){.grid{grid-template-columns:1fr}.hero{align-items:flex-start;flex-direction:column}.value{font-size:20px}}
+:root{
+  --bg:#070b14; --bg-2:#0d1424; --card:#111a2c; --card-2:#162137;
+  --line:#22304b; --line-soft:#1a2740;
+  --txt:#e8eefc; --muted:#8fa2c4; --dim:#64769a;
+  --acc:#38bdf8; --acc-2:#818cf8; --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --r:16px; --r-sm:10px;
+  --shadow:0 20px 50px -24px rgba(2,6,23,.9);
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  background:
+    radial-gradient(1100px 600px at 12% -8%,#12305a 0%,transparent 60%),
+    radial-gradient(900px 520px at 92% 4%,#2a1d5e 0%,transparent 55%),
+    var(--bg);
+  color:var(--txt); font-family:var(--sans); font-size:15px; line-height:1.5;
+  -webkit-font-smoothing:antialiased; overscroll-behavior-y:none;
+}
+.hidden{display:none !important}
+a{color:var(--acc)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:8px}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
+/* ---------- shell ---------- */
+.wrap{max-width:1080px;margin:0 auto;padding:18px 16px 40px}
+.topbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.2px}
+.brand .dot{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;
+  background:linear-gradient(145deg,#1e3a8a,#0e7490);box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.brand small{display:block;color:var(--dim);font-weight:500;font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.spacer{flex:1}
+
+.pill{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border-radius:999px;
+  background:rgba(255,255,255,.04);border:1px solid var(--line-soft);color:var(--muted);
+  font-size:12.5px;white-space:nowrap}
+.pill b{color:var(--txt);font-variant-numeric:tabular-nums;font-weight:600}
+.led{width:7px;height:7px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 3px rgba(148,163,184,.14)}
+.led.on{background:var(--ok);box-shadow:0 0 0 3px rgba(52,211,153,.16)}
+.led.off{background:var(--bad);box-shadow:0 0 0 3px rgba(248,113,113,.16)}
+.led.busy{background:var(--warn);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+/* ---------- login ---------- */
+.login{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px}
+.login-card{width:100%;max-width:400px;background:linear-gradient(180deg,rgba(22,33,55,.96),rgba(13,20,36,.98));
+  border:1px solid var(--line);border-radius:22px;padding:26px;box-shadow:var(--shadow)}
+.login-card h1{margin:16px 0 4px;font-size:22px}
+.login-card p{margin:0 0 20px;color:var(--muted);font-size:13.5px}
+.field{display:block;margin-bottom:14px}
+.field span{display:block;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+input[type=text],input[type=password],input[type=search]{
+  width:100%;padding:11px 13px;border-radius:var(--r-sm);border:1px solid var(--line);
+  background:#0b1220;color:var(--txt);font-size:15px;transition:border-color .15s}
+input::placeholder{color:#4a5b78}
+input:focus{border-color:var(--acc);outline:none;box-shadow:0 0 0 3px rgba(56,189,248,.16)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 15px;border-radius:var(--r-sm);
+  border:1px solid var(--line);background:var(--card-2);color:var(--txt);font-size:13.5px;font-weight:600;
+  cursor:pointer;transition:transform .08s ease,border-color .15s,background .15s}
+.btn:hover{border-color:#33456b;background:#1b2941}
+.btn:active{transform:translateY(1px)}
+.btn[disabled]{opacity:.5;cursor:not-allowed;transform:none}
+.btn.primary{background:linear-gradient(145deg,#0ea5e9,#6366f1);border-color:transparent;color:#06121f;
+  box-shadow:0 10px 24px -14px rgba(56,189,248,.9)}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.danger{background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.4);color:#fecaca}
+.btn.danger:hover{background:rgba(248,113,113,.2)}
+.btn.wide{width:100%}
+.btn.sm{padding:6px 10px;font-size:12.5px;border-radius:9px}
+.hint{color:var(--dim);font-size:12px;line-height:1.5}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.badge{font-size:11px;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.badge.warn{border-color:rgba(251,191,36,.4);color:#fde68a;background:rgba(251,191,36,.1)}
+.badge.bad{border-color:rgba(248,113,113,.4);color:#fecaca;background:rgba(248,113,113,.1)}
+
+/* ---------- tabs ---------- */
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:6px;margin-bottom:18px;
+  background:rgba(10,16,28,.75);border:1px solid var(--line-soft);border-radius:14px;
+  backdrop-filter:blur(10px);scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:10px;border:0;
+  background:transparent;color:var(--muted);font-size:13.5px;font-weight:600;cursor:pointer;white-space:nowrap;
+  transition:background .15s,color .15s}
+.tab:hover{color:var(--txt);background:rgba(255,255,255,.05)}
+.tab[aria-selected=true]{background:linear-gradient(145deg,rgba(56,189,248,.18),rgba(129,140,248,.18));
+  color:#e0f2fe;box-shadow:inset 0 0 0 1px rgba(56,189,248,.35)}
+.tab[data-off=true]{opacity:.35;cursor:not-allowed}
+.ico{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- cards / grids ---------- */
+.grid{display:grid;gap:14px}
+.g4{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.card{background:linear-gradient(180deg,rgba(20,30,50,.92),rgba(13,20,36,.94));
+  border:1px solid var(--line-soft);border-radius:var(--r);padding:16px;box-shadow:var(--shadow)}
+.card h2{margin:0 0 12px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:700}
+.stat .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.stat .sub{color:var(--dim);font-size:12px;margin-top:2px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:7px 14px;font-size:13.5px;margin:0}
+.kv dt{color:var(--dim)}
+.kv dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:11.5px;padding:4px 9px;border-radius:999px;background:rgba(56,189,248,.1);
+  border:1px solid rgba(56,189,248,.28);color:#bae6fd;font-family:var(--mono)}
+.chip.off{background:rgba(148,163,184,.08);border-color:var(--line);color:var(--dim)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.divide{height:1px;background:var(--line-soft);margin:14px 0}
+.note{font-size:12.5px;color:var(--muted);background:rgba(56,189,248,.06);border:1px solid rgba(56,189,248,.18);
+  border-radius:12px;padding:10px 12px;line-height:1.55}
+.note.warn{background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.28);color:#fde68a}
+.mono{font-family:var(--mono);font-size:12.5px}
+
+/* ---------- wifi list ---------- */
+.networks{display:flex;flex-direction:column;gap:8px;margin-top:12px;max-height:340px;overflow:auto}
+.net{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;border:1px solid var(--line-soft);
+  background:var(--card-2)}
+.net .name{font-weight:600;font-size:13.5px;overflow-wrap:anywhere}
+.net .meta{color:var(--dim);font-size:11.5px}
+.bars{display:flex;align-items:flex-end;gap:2px;height:16px}
+.bars i{width:3px;border-radius:1px;background:#334155}
+.bars i.on{background:var(--acc)}
+.empty{padding:22px;text-align:center;color:var(--dim);font-size:13px;border:1px dashed var(--line);
+  border-radius:12px}
+
+/* ---------- terminal ---------- */
+.term{background:#05090f;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.term-bar{display:flex;align-items:center;gap:8px;padding:9px 12px;background:#0a1120;border-bottom:1px solid var(--line-soft)}
+.term-bar .dots{display:flex;gap:6px}
+.term-bar .dots i{width:9px;height:9px;border-radius:50%;background:#334155}
+.term-bar .dots i:first-child{background:#f87171}.term-bar .dots i:nth-child(2){background:#fbbf24}
+.term-bar .dots i:last-child{background:#34d399}
+.term-bar .title{font-family:var(--mono);font-size:11.5px;color:var(--dim);margin-left:4px}
+.term-out{margin:0;padding:14px;height:340px;overflow:auto;font-family:var(--mono);font-size:12.5px;
+  line-height:1.65;color:#c9d8f0;white-space:pre-wrap;overflow-wrap:anywhere}
+.term-out .cmd{color:#7dd3fc}
+.term-out .err{color:#fca5a5}
+.term-in{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line-soft);background:#080e1a}
+.term-in .ps1{font-family:var(--mono);font-size:12.5px;color:var(--ok);white-space:nowrap}
+.term-in input{background:transparent;border:0;padding:0;font-family:var(--mono);font-size:13px}
+.term-in input:focus{box-shadow:none}
+.palette{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
+.kbd{font-family:var(--mono);font-size:11px;padding:3px 7px;border-radius:6px;border:1px solid var(--line);
+  background:#0b1220;color:var(--muted)}
+
+/* ---------- log ---------- */
+.log{display:flex;flex-direction:column;gap:6px;max-height:440px;overflow:auto;font-family:var(--mono);font-size:12px}
+.ev{display:grid;grid-template-columns:auto auto 1fr;gap:10px;align-items:baseline;padding:7px 10px;border-radius:9px;
+  background:rgba(255,255,255,.02);border:1px solid var(--line-soft)}
+.ev time{color:var(--dim)}
+.ev .tag{font-size:10.5px;padding:2px 7px;border-radius:999px;background:rgba(129,140,248,.16);
+  color:#c7d2fe;border:1px solid rgba(129,140,248,.3);text-transform:uppercase;letter-spacing:.06em}
+.ev .msg{color:#d5e2f7;overflow-wrap:anywhere}
+.ev[data-tag=auth] .tag{background:rgba(251,191,36,.14);color:#fde68a;border-color:rgba(251,191,36,.3)}
+.ev[data-tag=wifi] .tag{background:rgba(56,189,248,.14);color:#bae6fd;border-color:rgba(56,189,248,.3)}
+.ev[data-tag=boot] .tag,.ev[data-tag=http] .tag{background:rgba(52,211,153,.14);color:#a7f3d0;border-color:rgba(52,211,153,.3)}
+
+/* ---------- switch ---------- */
+.switch{position:relative;display:inline-flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.switch input{position:absolute;opacity:0;width:0;height:0}
+.track{width:52px;height:30px;border-radius:999px;background:#1e293b;border:1px solid var(--line);
+  transition:background .18s,border-color .18s;display:inline-block;position:relative}
+.track::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;
+  background:#94a3b8;transition:transform .18s,background .18s}
+.switch input:checked + .track{background:rgba(56,189,248,.28);border-color:rgba(56,189,248,.55)}
+.switch input:checked + .track::after{transform:translateX(22px);background:var(--acc)}
+.switch input:focus-visible + .track{outline:2px solid var(--acc);outline-offset:2px}
+.switch input:disabled + .track{opacity:.55;cursor:not-allowed}
+
+/* ---------- toast / dialog ---------- */
+.toasts{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;flex-direction:column;
+  gap:8px;z-index:60;width:min(92vw,420px)}
+.toast{display:flex;gap:10px;align-items:flex-start;padding:11px 13px;border-radius:12px;font-size:13px;
+  background:#132038;border:1px solid var(--line);box-shadow:var(--shadow);animation:rise .18s ease}
+.toast.ok{border-color:rgba(52,211,153,.45)}
+.toast.err{border-color:rgba(248,113,113,.5)}
+.toast .t{font-weight:700}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--bg-2);color:var(--txt);
+  padding:22px;max-width:420px;width:calc(100vw - 32px);box-shadow:var(--shadow)}
+dialog::backdrop{background:rgba(4,8,16,.7);backdrop-filter:blur(3px)}
+dialog h2{margin:0 0 8px;font-size:17px}
+dialog p{margin:0 0 14px;color:var(--muted);font-size:13.5px}
+footer{color:var(--dim);font-size:11.5px;text-align:center;margin-top:26px;line-height:1.7}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.2);border-top-color:var(--acc);
+  animation:sp .7s linear infinite;display:inline-block}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (max-width:520px){
+  .wrap{padding:14px 12px 32px}
+  .stat .val{font-size:22px}
+  .term-out{height:260px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
 </style>
 </head>
 <body>
-<main class="wrap">
-<header class="top"><div class="brand"><div class="mark">R</div><div><div class="eyebrow">Embedded system / local</div><h1>Rust-OS · ESP32</h1></div></div><div class="badge"><span class="dot"></span>LOCAL DEVICE</div></header>
-<section class="hero"><div><div class="eyebrow">Network ready</div><p>Use only on the trusted device setup network.</p></div><div><strong>ESP32-RustOS</strong><br><small>http://192.168.4.1</small></div></section>
-<section class="card"><div class="label">Local pairing</div><p>On a WPA2-protected AP, pair with the AP password. The server returns an HttpOnly/SameSite session cookie; no UART copy is required. The UART token remains a fallback.</p><div class="row"><input id="pairPin" class="field" type="password" autocomplete="off" placeholder="AP password / local dev PIN"><button id="pairSession" type="button">Pair this browser</button><button id="disconnectSession" type="button">Disconnect session</button></div><div class="row"><input id="token" class="field" type="password" autocomplete="off" placeholder="Optional 32-character legacy token"><button id="saveToken" type="button">Use legacy token</button><button id="clearToken" type="button">Forget credentials</button></div><div id="authMessage" class="footer">Checking access mode…</div><div id="sessionCountdown" class="footer">No session timer started in this browser.</div></section>
-<nav class="tabs" role="tablist" aria-label="Sections"><button class="tab active" role="tab" id="tab-dashboard" aria-controls="dashboard" aria-selected="true" data-page="dashboard">Dashboard</button><button class="tab" role="tab" id="tab-wifi" aria-controls="wifi" aria-selected="false" tabindex="-1" data-page="wifi">Wi-Fi</button><button class="tab" role="tab" id="tab-terminal" aria-controls="terminal" aria-selected="false" tabindex="-1" data-page="terminal">Terminal</button><button class="tab" role="tab" id="tab-device" aria-controls="device" aria-selected="false" tabindex="-1" data-page="device">Device Probe</button><button class="tab" role="tab" id="tab-bt" aria-controls="bt" aria-selected="false" tabindex="-1" data-page="bt">BT Status</button></nav>
-<section id="dashboard" class="page" role="tabpanel" aria-labelledby="tab-dashboard"><div class="grid"><article class="card"><div class="label">Uptime</div><div id="uptime" class="value">—</div></article><article class="card"><div class="label">Free heap</div><div id="heap" class="value">—</div></article><article class="card"><div class="label">Minimum free heap</div><div id="minheap" class="value">—</div></article><article class="card"><div class="label">Chip</div><div id="chip" class="value">ESP32</div></article><article class="card"><div class="label">Access point</div><div id="ssid" class="value">ESP32-RustOS</div></article><article class="card"><div class="label">Connected clients</div><div id="clients" class="value">—</div></article></div><div class="row"><button id="refresh">Refresh stats</button><button id="reboot">Reboot device</button><button id="pollToggle" type="button" aria-pressed="true">Pause telemetry polling</button></div><div id="status" class="footer">Loading system stats…</div></section>
-<section id="wifi" class="page" role="tabpanel" aria-labelledby="tab-wifi" hidden><article class="card"><div class="label">Wi-Fi status</div><button id="wifiStatus">Refresh status</button><pre id="wifiStatusOut">Status requires wifi-sta build and session token.</pre></article><article class="card"><div class="label">Scan networks</div><button id="wifiScan">Scan (bounded)</button><pre id="wifiScanOut">No scan requested.</pre></article><article class="card"><div class="label">Connect STA / APSTA</div><p>Connecting requires explicit confirmation. APSTA keeps setup access available.</p><form id="wifiForm"><label for="ssidInput">SSID</label><input id="ssidInput" class="field" maxlength="32" required><label for="passwordInput">Wi-Fi password</label><input id="passwordInput" class="field" type="password" maxlength="63" autocomplete="new-password"><div class="row"><button type="submit">Connect</button><button id="wifiClear" type="button">Clear saved credentials</button></div></form><pre id="wifiConnectOut">Not connected.</pre></article></section>
-<section id="terminal" class="page" role="tabpanel" aria-labelledby="tab-terminal" hidden><article class="card"><div class="label">Allowlisted terminal · no arbitrary shell</div><pre id="termOut">Enter a permitted command below.</pre><form id="termForm" class="row"><input id="termInput" class="field" maxlength="128" autocomplete="off" placeholder="help, status, heap, wifi, netif, gpio, bt, reboot confirm"><button>Send</button></form><button id="termHistory">Load command history</button><pre id="termHistoryOut">History not loaded.</pre></article></section>
-<section id="device" class="page" role="tabpanel" aria-labelledby="tab-device" hidden><article class="card"><div class="label">Read-only device probe</div><button id="deviceRefresh">Load device diagnostics</button><pre id="deviceOut">Feature-gated endpoint.</pre></article></section>
-<section id="bt" class="page" role="tabpanel" aria-labelledby="tab-bt" hidden><article class="card"><div class="label">Bluetooth status</div><button id="btRefresh">Refresh BT status</button><pre id="btOut">BLE remains preflight-only; no host is started.</pre></article></section>
-</main>
-<script>
-'use strict';
-const $=selector=>document.querySelector(selector);
-const tokenKey='rustos-session-token';
-$('#token').value=sessionStorage.getItem(tokenKey)||'';
-let sessionUntil=0;
 
-function requestHeaders(extra={}){
-  const headers=new Headers(extra);
-  const token=sessionStorage.getItem(tokenKey);
-  if(token)headers.set('X-RustOS-Token',token);
-  return headers;
-}
-function explainStatus(status){
-  return ({400:'Bad request: the body was missing, oversized or not what this endpoint expects.',401:'Unauthorized: the management session may have expired; pair again or provide the optional UART token.',403:'Forbidden: management credentials are missing/invalid or the AP host/origin check failed.',413:'Request body exceeds the endpoint limit.',404:'Not found: this route was not compiled into the running firmware.',415:'Unsupported media type; use application/json.',429:'Rate limited; wait for the cooldown before retrying.',503:'Service unavailable; the feature may be disabled or BLE is preflight-only.'})[status]||('HTTP '+status);
-}
-async function request(url,options={}){
-  const {timeoutMs=8000,...fetchOptions}=options;
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),timeoutMs);
-  try{
-    const response=await fetch(url,{cache:'no-store',credentials:'same-origin',...fetchOptions,signal:controller.signal,headers:requestHeaders(fetchOptions.headers||{})});
-    const text=await response.text();
-    let data;
-    try{data=JSON.parse(text)}catch(_){data={error:text||'Non-JSON response'}}
-    if(!response.ok)throw Error(explainStatus(response.status)+(data.error?': '+data.error:''));
-    return data;
-  }catch(error){
-    if(controller.signal.aborted)throw Error('Request timed out after '+timeoutMs+' ms.');
-    if(error instanceof TypeError)throw Error('Network request failed; check that this device is still connected to ESP32-RustOS.');
-    throw error;
-  }finally{clearTimeout(timeout)}
-}
-function show(selector,value){$(selector).textContent=String(value)}
-function showJson(selector,value){show(selector,JSON.stringify(value,null,2))}
-function showError(selector,error){show(selector,error.message)}
-async function refreshSecurityStatus(){
-  try{
-    const status=await request('/api/security/status');
-    if(status&&typeof status==='object'){
-      if(status.access_mode==='open-ap-locked')show('#authMessage','Mode: open-ap-locked. Management endpoints stay locked; rebuild with WPA2 RUSTOS_AP_PASSWORD to enable pairing.');
-      else if(status.access_mode==='pin-session')show('#authMessage',status.session_ready?'Mode: pin-session. A pairing session exists; pair this browser if needed.':'Mode: pin-session. Enter the AP password/PIN above to pair without UART.');
-      else if(status.access_mode==='token-required')show('#authMessage',status.token_ready?'Mode: token-required. Copy the 32-hex legacy token only if pairing is unavailable.':'Mode: token-required, but no boot token is ready.');
-      else show('#authMessage','Unknown management access mode.');
-    }else show('#authMessage','Security status response was invalid.');
-  }catch(error){showError('#authMessage',error)}
-}
-function formatBytes(value){const bytes=Number(value)||0;return bytes>=1048576?(bytes/1048576).toFixed(2)+' MiB':(bytes/1024).toFixed(1)+' KiB'}
-$('#pairSession').onclick=async()=>{
-  const pin=$('#pairPin').value;
-  if(pin.length<8||pin.length>63){show('#authMessage','AP pairing PIN must contain 8 to 63 characters.');return}
-  try{
-    await request('/api/auth/pair',{method:'POST',headers:{'Content-Type':'text/plain'},body:pin});
-    $('#pairPin').value='';
-    sessionUntil=Date.now()+30*60*1000;
-    show('#authMessage','Paired for this browser session. The HttpOnly session cookie is active.');
-  }catch(error){show('#authMessage','Pairing failed: '+error.message)}
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none"/><path d="M2 9a14 14 0 0 1 20 0"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M7 10l2.5 2L7 14"/><path d="M12.5 14.5h4"/></symbol>
+  <symbol id="i-bt" viewBox="0 0 24 24"><path d="M8 6.5l8 11-4 3v-17l4 3-8 11"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="M6 3.5h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-16a1 1 0 0 1 1-1z"/><path d="M9 9h5M9 13h6M9 17h4"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M7.5 6.5a7 7 0 1 0 9 0"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M4 12h16"/></symbol>
+</svg>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<!-- ============ LOGIN ============ -->
+<section class="login" id="view-login">
+  <form class="login-card" id="login-form" autocomplete="on" novalidate>
+    <div class="brand">
+      <span class="dot" aria-hidden="true"><svg class="ico" style="width:18px;height:18px"><use href="#i-chip"/></svg></span>
+      <div>RustOS<small>ESP32 · panel lokal</small></div>
+    </div>
+    <h1>Masuk ke panel</h1>
+    <p>Panel ini hanya melayani jaringan hotspot perangkat. Masuk memakai nama pemilik dan kata sandi yang dibakar ke firmware.</p>
+
+    <label class="field">
+      <span>Nama pemilik</span>
+      <input id="login-owner" name="username" type="text" inputmode="text" autocomplete="username"
+             autocapitalize="off" spellcheck="false" placeholder="pemilik" required>
+    </label>
+    <label class="field">
+      <span>Kata sandi</span>
+      <input id="login-password" name="password" type="password" autocomplete="current-password"
+             placeholder="••••••••" required>
+    </label>
+
+    <button class="btn primary wide" id="login-submit" type="submit">
+      <svg class="ico"><use href="#i-power"/></svg><span>Masuk</span>
+    </button>
+
+    <div class="badges" id="login-badges"></div>
+    <p class="hint" id="login-hint" style="margin-top:14px">
+      Bawaan build ini: <b id="login-owner-hint">–</b>. Ganti lewat <span class="mono">RUSTOS_OWNER</span> dan
+      <span class="mono">RUSTOS_PASSWORD</span> saat build untuk perangkat yang dipakai di luar bangku uji.
+    </p>
+  </form>
+</section>
+
+<!-- ============ APP ============ -->
+<div class="wrap hidden" id="view-app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" aria-hidden="true"><svg class="ico" style="width:18px;height:18px"><use href="#i-chip"/></svg></span>
+      <div>RustOS<small id="brand-sub">ESP32</small></div>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill" title="Status tautan panel"><i class="led" id="led-online"></i><span id="pill-online">menyambung…</span></span>
+    <span class="pill">mode <b id="pill-mode">–</b></span>
+    <span class="pill">heap <b id="pill-heap">–</b></span>
+    <button class="btn sm" id="btn-logout" type="button">Keluar</button>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Bagian panel"></nav>
+
+  <main>
+    <!-- OVERVIEW -->
+    <section class="panel" id="tab-overview" role="tabpanel" aria-labelledby="tab-overview-btn">
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="card stat"><h2>Uptime</h2><div class="val" id="ov-uptime">–</div><div class="sub" id="ov-uptime-sub">sejak boot</div></div>
+        <div class="card stat"><h2>Heap bebas</h2><div class="val" id="ov-heap">–</div><div class="sub" id="ov-heap-sub">minimum –</div></div>
+        <div class="card stat"><h2>Klien hotspot</h2><div class="val" id="ov-clients">–</div><div class="sub">perangkat terhubung</div></div>
+        <div class="card stat"><h2>Sesi panel</h2><div class="val" id="ov-session">–</div><div class="sub">sisa waktu login</div></div>
+      </div>
+
+      <div class="grid g2">
+        <div class="card">
+          <h2>Jaringan</h2>
+          <dl class="kv">
+            <dt>Mode driver</dt><dd id="ov-mode">–</dd>
+            <dt>SSID hotspot</dt><dd id="ov-ap-ssid">–</dd>
+            <dt>Alamat hotspot</dt><dd id="ov-ap-ip">–</dd>
+            <dt>Kunci hotspot</dt><dd id="ov-ap-key">–</dd>
+            <dt>STA terhubung</dt><dd id="ov-sta">–</dd>
+            <dt>IP STA</dt><dd id="ov-sta-ip">–</dd>
+            <dt>Sinyal</dt><dd id="ov-rssi">–</dd>
+          </dl>
+          <div class="divide"></div>
+          <div class="row">
+            <button class="btn sm" id="btn-wifi-tab" type="button"><svg class="ico"><use href="#i-wifi"/></svg>Kelola Wi-Fi</button>
+            <button class="btn sm" id="btn-refresh-all" type="button"><svg class="ico"><use href="#i-refresh"/></svg>Segarkan</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Fitur terbangun</h2>
+          <div class="chips" id="ov-features"></div>
+          <div class="divide"></div>
+          <dl class="kv">
+            <dt>Perangkat</dt><dd id="ov-device">ESP32-RustOS</dd>
+            <dt>Inti CPU</dt><dd id="ov-cores">–</dd>
+            <dt>Kanal AP</dt><dd id="ov-channel">–</dd>
+            <dt>Pemilik panel</dt><dd id="ov-owner">–</dd>
+          </dl>
+          <div class="divide"></div>
+          <div class="row">
+            <button class="btn danger" id="btn-reboot" type="button"><svg class="ico"><use href="#i-power"/></svg>Reboot perangkat</button>
+          </div>
+          <p class="hint" style="margin:10px 0 0">Reboot memutus semua klien selama beberapa detik.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- WIFI -->
+    <section class="panel hidden" id="tab-wifi" role="tabpanel" aria-labelledby="tab-wifi-btn">
+      <div class="note" style="margin-bottom:14px">
+        Pemindaian berjalan di driver yang sama dan <b>tidak menyentuh hotspot</b>. Driver masuk mode
+        <span class="mono">sta+softAP</span> sekali saat boot dan tidak berpindah mode lagi — itulah sebab lama
+        ponsel terputus dan hotspot tampak mati sendiri. Saat STA benar-benar tersambung, ESP32 hanya punya
+        satu radio sehingga kanal hotspot mengikuti kanal jaringan tujuan; ponsel bisa terputus 1–2 detik lalu
+        tersambung sendiri, dan panel melanjutkan polling tanpa memuat ulang halaman.
+      </div>
+
+      <div class="grid g2">
+        <div class="card">
+          <h2>Status</h2>
+          <dl class="kv">
+            <dt>Mode</dt><dd id="wf-mode">–</dd>
+            <dt>SSID klien</dt><dd id="wf-ssid">–</dd>
+            <dt>Status</dt><dd id="wf-state">–</dd>
+            <dt>IP</dt><dd id="wf-ip">–</dd>
+            <dt>Sinyal</dt><dd id="wf-rssi">–</dd>
+          </dl>
+          <div class="divide"></div>
+          <div class="row">
+            <button class="btn" id="btn-scan" type="button"><svg class="ico"><use href="#i-scan"/></svg>Pindai jaringan</button>
+            <button class="btn sm" id="btn-disconnect" type="button">Putuskan STA</button>
+            <button class="btn sm danger" id="btn-forget" type="button">Lupakan tersimpan</button>
+          </div>
+          <p class="hint" style="margin:10px 0 0">“Lupakan” menghapus kredensial tersimpan dari NVS; hotspot tidak terpengaruh.</p>
+        </div>
+
+        <div class="card">
+          <h2>Hubungkan ke jaringan</h2>
+          <form id="connect-form">
+            <label class="field"><span>SSID</span>
+              <input id="connect-ssid" type="text" autocapitalize="off" spellcheck="false" placeholder="nama jaringan" required>
+            </label>
+            <label class="field"><span>Kata sandi</span>
+              <input id="connect-password" type="password" autocomplete="off" placeholder="kosongkan bila terbuka">
+            </label>
+            <div class="row" style="margin-bottom:12px">
+              <label class="switch" title="Tampilkan kata sandi">
+                <input type="checkbox" id="show-pass"><span class="track"></span><span class="hint">Tampilkan</span>
+              </label>
+              <div class="spacer"></div>
+              <span class="hint">batas 15 detik</span>
+            </div>
+            <button class="btn primary wide" id="btn-connect" type="submit">Hubungkan &amp; simpan</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="row"><h2 style="margin:0">Hasil pemindaian</h2><div class="spacer"></div>
+          <span class="hint" id="scan-meta">belum dipindai</span></div>
+        <div class="networks" id="scan-results">
+          <div class="empty">Tekan “Pindai jaringan” untuk melihat daftar hotspot di sekitar.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TERMINAL -->
+    <section class="panel hidden" id="tab-term" role="tabpanel" aria-labelledby="tab-term-btn">
+      <div class="palette" id="palette"></div>
+      <div class="term">
+        <div class="term-bar">
+          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="title">rustos@esp32 — konsol terbatas</span>
+          <span class="spacer"></span>
+          <button class="btn sm" id="btn-term-clear" type="button">Bersihkan</button>
+        </div>
+        <pre class="term-out" id="term-out" role="log" aria-live="polite" tabindex="0"></pre>
+        <form class="term-in" id="term-form">
+          <span class="ps1" aria-hidden="true">rustos@esp32:~$</span>
+          <label class="sr" for="term-input">Perintah</label>
+          <input id="term-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+                 placeholder="help, status, heap, wifi, netif, gpio, bt, events…">
+        </form>
+      </div>
+      <p class="hint" style="margin-top:10px">
+        <span class="kbd">↑</span> <span class="kbd">↓</span> riwayat perintah ·
+        <span class="kbd">Ctrl</span>+<span class="kbd">L</span> bersihkan layar ·
+        konsol ini allowlist, bukan shell sistem.
+      </p>
+    </section>
+
+    <!-- BLUETOOTH -->
+    <section class="panel hidden" id="tab-bt" role="tabpanel" aria-labelledby="tab-bt-btn">
+      <div class="card">
+        <div class="row">
+          <div>
+            <h2 style="margin:0">Radio Bluetooth</h2>
+            <p class="hint" id="bt-reason" style="margin:4px 0 0">memuat status…</p>
+          </div>
+          <div class="spacer"></div>
+          <label class="switch">
+            <input type="checkbox" id="bt-toggle" role="switch" aria-describedby="bt-reason">
+            <span class="track"></span>
+            <span class="hint" id="bt-label">mati</span>
+          </label>
+        </div>
+        <div class="divide"></div>
+        <dl class="kv">
+          <dt>Host NimBLE</dt><dd id="bt-host">–</dd>
+          <dt>Heap bebas</dt><dd id="bt-heap">–</dd>
+          <dt>Ambang start</dt><dd id="bt-min">–</dd>
+          <dt>Permintaan terakhir</dt><dd id="bt-req">–</dd>
+        </dl>
+        <div class="note warn" style="margin-top:14px" id="bt-note">
+          Sakelar ini mengirim permintaan sungguhan ke perangkat. Selama host NimBLE belum ditautkan pada
+          firmware, permintaan “nyala” dijawab <b>503</b> beserta alasannya dan sakelar kembali ke posisi mati —
+          bukan tombol hiasan yang selalu gagal tanpa keterangan.
+        </div>
+      </div>
+    </section>
+
+    <!-- LOG -->
+    <section class="panel hidden" id="tab-log" role="tabpanel" aria-labelledby="tab-log-btn">
+      <div class="card">
+        <div class="row" style="margin-bottom:12px">
+          <h2 style="margin:0">Log perangkat</h2>
+          <div class="spacer"></div>
+          <label class="switch" title="Segarkan otomatis"><input type="checkbox" id="log-auto" checked><span class="track"></span><span class="hint">otomatis</span></label>
+          <button class="btn sm" id="btn-log-refresh" type="button"><svg class="ico"><use href="#i-refresh"/></svg>Segarkan</button>
+          <button class="btn sm" id="btn-log-download" type="button">Unduh .txt</button>
+        </div>
+        <div class="log" id="log-list" role="log" aria-live="polite"></div>
+        <p class="hint" style="margin:12px 0 0">
+          Cincin 24 kejadian terakhir di RAM, tergantikan saat penuh dan hilang saat reboot. Waktu dihitung
+          sejak boot karena perangkat tidak punya RTC. Ini pengganti monitor serial: tanpa perlu mencolok
+          kabel UART.
+        </p>
+      </div>
+    </section>
+
+    <!-- DEVICE -->
+    <section class="panel hidden" id="tab-device" role="tabpanel" aria-labelledby="tab-device-btn">
+      <div class="card">
+        <div class="row" style="margin-bottom:10px">
+          <h2 style="margin:0">Laporan probe perangkat</h2><div class="spacer"></div>
+          <button class="btn sm" id="btn-device" type="button"><svg class="ico"><use href="#i-refresh"/></svg>Baca</button>
+        </div>
+        <pre class="mono" id="device-out" style="white-space:pre-wrap;margin:0;color:var(--muted)">Tekan “Baca” untuk memuat laporan.</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    RustOS · <span id="foot-owner">Hertod</span> · manajemen hanya lewat hotspot 192.168.4.1<br>
+    <span id="foot-build">HTTP tanpa TLS di jaringan lokal: jangan pakai kata sandi yang dipakai di layanan lain.</span>
+  </footer>
+</div>
+
+<!-- reboot dialog -->
+<dialog id="reboot-dialog" aria-labelledby="reboot-title">
+  <h2 id="reboot-title">Reboot perangkat?</h2>
+  <p>Semua klien hotspot terputus. Ketik <b>REBOOT</b> untuk melanjutkan.</p>
+  <label class="field"><span>Konfirmasi</span><input id="reboot-confirm" type="text" autocapitalize="characters" spellcheck="false" placeholder="REBOOT"></label>
+  <div class="row" style="justify-content:flex-end">
+    <button class="btn" id="reboot-cancel" type="button">Batal</button>
+    <button class="btn danger" id="reboot-go" type="button" disabled>Reboot</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const state = {
+  features: [],
+  tab: "overview",
+  timers: [],
+  scan: [],
+  hist: [],
+  histIndex: -1,
+  sessionExpires: 0,
+  featuresKey: "",
 };
-$('#disconnectSession').onclick=async()=>{
-  try{
-    await request('/api/auth/disconnect',{method:'POST'});
-    sessionUntil=0;
-    sessionStorage.removeItem(tokenKey);
-    $('#token').value='';
-    show('#authMessage','Management session disconnected.');
-  }catch(error){show('#authMessage','Disconnect failed: '+error.message)}
-};
-$('#saveToken').onclick=()=>{
-  const token=$('#token').value.trim();
-  if(!/^[0-9a-f]{32}$/.test(token)){sessionStorage.removeItem(tokenKey);$('#authMessage').textContent='Token must contain exactly 32 lowercase hexadecimal characters.';return}
-  sessionStorage.setItem(tokenKey,token);$('#authMessage').textContent='Token saved for this browser tab session only.';
-};
-$('#clearToken').onclick=()=>{sessionStorage.removeItem(tokenKey);$('#token').value='';$('#authMessage').textContent='Session token forgotten.'};
-const featurePages={wifi:'wifi-sta',terminal:'terminal',device:'device-probe',bt:'ble'};
-const disabledPages=new Set();
-function selectPage(page){
-  if(disabledPages.has(page))page='dashboard';
-  document.querySelectorAll('.tab').forEach(tab=>{
-    const active=tab.dataset.page===page;
-    tab.classList.toggle('active',active);
-    tab.setAttribute('aria-selected',String(active));
-    tab.tabIndex=active?0:-1;
+
+/* ---------- helpers ---------- */
+function toast(message, kind = "ok", title = "") {
+  const box = document.createElement("div");
+  box.className = "toast " + kind;
+  const head = title || (kind === "err" ? "Gagal" : "Berhasil");
+  box.innerHTML = '<div><div class="t"></div><div class="m"></div></div>';
+  box.querySelector(".t").textContent = head;
+  box.querySelector(".m").textContent = message;
+  $("toasts").appendChild(box);
+  setTimeout(() => box.remove(), kind === "err" ? 6500 : 3800);
+}
+
+function fmtBytes(n) {
+  if (typeof n !== "number") return "–";
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
+  return (n / 1048576).toFixed(2) + " MiB";
+}
+
+function fmtUptime(seconds) {
+  if (typeof seconds !== "number" || seconds < 0) return "–";
+  const d = Math.floor(seconds / 86400), h = Math.floor(seconds / 3600) % 24,
+        m = Math.floor(seconds / 60) % 60, s = seconds % 60;
+  if (d > 0) return `${d}h ${h}j ${m}m`;
+  if (h > 0) return `${h}j ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function setText(id, text) { const node = $(id); if (node) node.textContent = text; }
+
+async function api(path, options = {}) {
+  const headers = Object.assign({}, options.headers);
+  let body = options.body;
+  if (options.json !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(options.json);
+  }
+  let res;
+  try {
+    res = await fetch(path, { credentials: "same-origin", headers, body, method: options.method || (body ? "POST" : "GET") });
+  } catch (error) {
+    online(false);
+    throw new Error("perangkat tidak menjawab di jaringan ini");
+  }
+  online(res.status !== 0);
+  const text = await res.text();
+  let data = null;
+  if (text) { try { data = JSON.parse(text); } catch { data = { raw: text }; } }
+  if (res.status === 401) {
+    showLogin("Sesi berakhir. Masuk lagi untuk melanjutkan.");
+    throw new Error("sesi berakhir");
+  }
+  if (!res.ok) {
+    const message = (data && (data.error || data.raw)) || ("HTTP " + res.status);
+    throw new Error(message);
+  }
+  return data;
+}
+
+function online(isOn) {
+  const led = $("led-online");
+  if (!led) return;
+  led.className = "led " + (isOn ? "on" : "off");
+  setText("pill-online", isOn ? "terhubung" : "terputus");
+}
+
+/* ---------- login ---------- */
+function showLogin(message) {
+  stopPolling();
+  state.sessionExpires = 0;
+  $("view-app").classList.add("hidden");
+  $("view-login").classList.remove("hidden");
+  if (message) toast(message, "err", "Perlu masuk");
+  $("login-owner").focus();
+  refreshAuthBadges();
+}
+
+function renderAuthBadges(st) {
+  const badges = $("login-badges");
+  if (!badges) return;
+  badges.innerHTML = "";
+  if (!st) return;
+  const add = (text, cls) => {
+    const span = document.createElement("span");
+    span.className = "badge " + (cls || "");
+    span.textContent = text;
+    badges.appendChild(span);
+  };
+  if (st.owner) setText("login-owner-hint", st.owner);
+  add(st.session_ready ? "sesi aktif" : "belum masuk", st.session_ready ? "" : "warn");
+  add(st.ap_open ? "hotspot terbuka" : "hotspot terkunci", st.ap_open ? "warn" : "");
+  if (st.default_credentials) add("kredensial bawaan", "bad");
+}
+
+async function refreshAuthBadges() {
+  try {
+    renderAuthBadges(await api("/api/auth/status"));
+  } catch (error) {
+    /* the login screen stays usable; the message already surfaced */
+  }
+}
+
+async function doLogin(event) {
+  event.preventDefault();
+  const owner = $("login-owner").value.trim();
+  const password = $("login-password").value;
+  const button = $("login-submit");
+  if (!owner || !password) { toast("Isi nama pemilik dan kata sandi.", "err"); return; }
+  button.disabled = true;
+  button.classList.add("busy");
+  try {
+    const data = await api("/api/auth/login", { json: { owner, password } });
+    state.sessionExpires = Date.now() + (data.expires_in_s || 1800) * 1000;
+    $("login-password").value = "";
+    $("view-login").classList.add("hidden");
+    $("view-app").classList.remove("hidden");
+    toast("Selamat datang, " + (data.owner || owner) + ".", "ok", "Masuk");
+    await enterApp();
+  } catch (error) {
+    toast(error.message, "err", "Tidak bisa masuk");
+  } finally {
+    button.disabled = false;
+    button.classList.remove("busy");
+  }
+}
+
+async function doLogout() {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch (error) { /* exiting anyway */ }
+  showLogin();
+}
+
+/* ---------- tabs ---------- */
+const TABS = [
+  { id: "overview", label: "Ringkasan", icon: "i-grid", needs: null },
+  { id: "wifi", label: "Wi-Fi", icon: "i-wifi", needs: "wifi-sta" },
+  { id: "term", label: "Terminal", icon: "i-term", needs: "terminal" },
+  { id: "bt", label: "Bluetooth", icon: "i-bt", needs: "ble" },
+  { id: "log", label: "Log", icon: "i-log", needs: null },
+  { id: "device", label: "Perangkat", icon: "i-chip", needs: "device-probe" },
+];
+
+function buildTabs() {
+  const nav = $("tabs");
+  nav.innerHTML = "";
+  TABS.forEach((tab) => {
+    const enabled = !tab.needs || state.features.includes(tab.needs);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tab";
+    button.id = "tab-" + tab.id + "-btn";
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-controls", "tab-" + tab.id);
+    button.setAttribute("aria-selected", String(state.tab === tab.id));
+    button.dataset.tab = tab.id;
+    button.dataset.off = String(!enabled);
+    if (!enabled) {
+      button.disabled = true;
+      button.title = "Fitur " + tab.needs + " tidak dibangun pada firmware ini";
+    }
+    button.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#${tab.icon}"/></svg><span></span>`;
+    button.querySelector("span").textContent = tab.label;
+    button.addEventListener("click", () => selectTab(tab.id));
+    nav.appendChild(button);
   });
-  document.querySelectorAll('.page').forEach(panel=>{panel.hidden=panel.id!==page});
 }
-function applyFeatures(features){
-  const have=new Set(Array.isArray(features)?features:[]);
-  Object.keys(featurePages).forEach(page=>{
-    const enabled=have.has(featurePages[page]);
-    const tab=document.querySelector('.tab[data-page="'+page+'"]');
-    const panel=document.getElementById(page);
-    if(tab)tab.hidden=!enabled;
-    if(enabled){disabledPages.delete(page)}else{disabledPages.add(page);if(panel)panel.hidden=true}
+
+function selectTab(id) {
+  const tab = TABS.find((entry) => entry.id === id);
+  if (!tab) return;
+  if (tab.needs && !state.features.includes(tab.needs)) {
+    toast("Fitur " + tab.needs + " tidak dibangun pada firmware ini.", "err", "Tidak tersedia");
+    return;
+  }
+  state.tab = id;
+  document.querySelectorAll(".tab").forEach((button) => {
+    button.setAttribute("aria-selected", String(button.dataset.tab === id));
   });
-  const active=document.querySelector('.tab.active');
-  if(active&&active.hidden)selectPage('dashboard');
+  document.querySelectorAll(".panel").forEach((panel) => panel.classList.add("hidden"));
+  $("tab-" + id).classList.remove("hidden");
+  if (id === "wifi") refreshWifi();
+  if (id === "log") refreshEvents();
+  if (id === "bt") refreshBt();
+  if (id === "term") $("term-input").focus();
 }
-document.querySelectorAll('.tab').forEach(button=>{
-  button.onclick=()=>selectPage(button.dataset.page);
-  button.addEventListener('keydown',event=>{
-    const tabs=[...document.querySelectorAll('.tab')].filter(tab=>!tab.hidden);
-    const index=tabs.indexOf(button);
-    let next=-1;
-    if(event.key==='ArrowRight')next=(index+1)%tabs.length;
-    else if(event.key==='ArrowLeft')next=(index-1+tabs.length)%tabs.length;
-    else if(event.key==='Home')next=0;
-    else if(event.key==='End')next=tabs.length-1;
-    if(next>=0){event.preventDefault();tabs[next].focus();selectPage(tabs[next].dataset.page)}
+
+/* ---------- overview ---------- */
+async function refreshStats() {
+  try {
+    const data = await api("/api/stats");
+    state.features = data.features || [];
+    const key = state.features.join(",");
+    if (key !== state.featuresKey) {
+      state.featuresKey = key;
+      buildTabs();
+      buildPalette();
+    }
+    setText("pill-mode", data.wifi_mode || "–");
+    setText("pill-heap", fmtBytes(data.free_heap_bytes));
+    setText("ov-uptime", fmtUptime(data.uptime_seconds));
+    setText("ov-uptime-sub", "boot ke-" + (data.uptime_s || 0) + " detik lalu");
+    setText("ov-heap", fmtBytes(data.free_heap_bytes));
+    setText("ov-heap-sub", "minimum " + fmtBytes(data.min_free_heap_bytes));
+    setText("ov-clients", String(data.ap_clients == null ? "–" : data.ap_clients));
+    setText("ov-device", data.device || "ESP32-RustOS");
+    setText("ov-cores", data.cores == null ? "–" : String(data.cores));
+    setText("ov-channel", data.ap_channel == null ? "–" : String(data.ap_channel));
+    setText("ov-owner", data.owner || "–");
+    setText("ov-ap-ssid", data.ap_ssid || "–");
+    setText("ov-ap-ip", data.ap_ip || "–");
+    renderFeatures();
+    refreshSessionChip();
+  } catch (error) {
+    setText("pill-online", "terputus");
+  }
+}
+
+function renderFeatures() {
+  const box = $("ov-features");
+  if (!box) return;
+  const all = ["wifi-sta", "terminal", "device-probe", "ble"];
+  box.innerHTML = "";
+  all.forEach((name) => {
+    const span = document.createElement("span");
+    const on = state.features.includes(name);
+    span.className = "chip" + (on ? "" : " off");
+    span.textContent = (on ? "✓ " : "— ") + name;
+    box.appendChild(span);
   });
-});
-let pollingPaused=false;
-let refreshInFlight=false;
-async function refresh(manual=false){
-  if(refreshInFlight||(pollingPaused&&!manual))return;
-  refreshInFlight=true;
-  try{const stats=await request('/api/stats');show('#uptime',stats.uptime);show('#heap',formatBytes(stats.free_heap_bytes)+' free');show('#minheap',formatBytes(stats.min_free_heap_bytes)+' watermark');show('#chip','ESP32'+(stats.chip_revision?' · rev '+stats.chip_revision:'')+' · '+stats.cores+' cores');applyFeatures(stats.features);show('#ssid',stats.ap_ssid);show('#clients',stats.ap_clients+' connected');show('#status','Live · updated '+new Date().toLocaleTimeString())}catch(error){showError('#status',error)}finally{refreshInFlight=false}
 }
-$('#refresh').onclick=()=>refresh(true);
-$('#pollToggle').onclick=()=>{setPollingPaused(!pollingPaused);if(!pollingPaused)refresh()};
-function updateSessionCountdown(){
-  if(!sessionUntil){show('#sessionCountdown','No session timer started in this browser.');return}
-  const remaining=Math.max(0,Math.ceil((sessionUntil-Date.now())/1000));
-  if(!remaining){sessionUntil=0;show('#sessionCountdown','Estimated session lifetime elapsed; pair again if management requests are rejected.');return}
-  show('#sessionCountdown','Estimated session time remaining: '+Math.floor(remaining/60)+'m '+String(remaining%60).padStart(2,'0')+'s');
+
+function refreshSessionChip() {
+  if (!state.sessionExpires) return;
+  const left = Math.max(0, Math.round((state.sessionExpires - Date.now()) / 1000));
+  setText("ov-session", fmtUptime(left));
+  if (left === 0) showLogin("Sesi panel habis.");
 }
-setInterval(updateSessionCountdown,1000);
-async function withoutPolling(action){
-  const resume=!pollingPaused;
-  if(resume)setPollingPaused(true);
-  try{return await action()}finally{if(resume)setPollingPaused(false)}
+
+/* ---------- wifi ---------- */
+function renderWifi(data) {
+  const state = data.connecting ? "menghubungkan…" : (data.sta_connected ? "tersambung" : "belum terhubung");
+  setText("ov-mode", data.connecting ? (data.mode + " · mencoba") : (data.mode || "–"));
+  setText("ov-ap-key", data.ap_open ? "terbuka (tanpa sandi)" : "WPA2");
+  setText("ov-sta", state);
+  setText("ov-sta-ip", data.sta_ip || "–");
+  setText("ov-rssi", data.sta_connected ? (data.rssi_dbm + " dBm") : "–");
+  setText("wf-mode", data.mode || "–");
+  setText("wf-ssid", data.sta_ssid || "–");
+  setText("wf-state", state);
+  setText("wf-ip", data.sta_ip || "–");
+  setText("wf-rssi", data.sta_connected ? (data.rssi_dbm + " dBm") : "–");
+  setText("brand-sub", data.sta_connected ? ("ESP32 · " + (data.sta_ip || "")) : "ESP32 · hotspot");
 }
-function setPollingPaused(paused){
-  pollingPaused=paused;
-  $('#pollToggle').setAttribute('aria-pressed',String(!paused));
-  $('#pollToggle').textContent=paused?'Resume telemetry polling':'Pause telemetry polling';
+
+async function refreshWifi() {
+  try {
+    renderWifi(await api("/api/wifi/status"));
+  } catch (error) { /* the status pill already shows the link state */ }
 }
-$('#reboot').onclick=async()=>{if(!confirm('Reboot the ESP32 now?'))return;try{await request('/api/reboot',{method:'POST',headers:{'Content-Type':'text/plain'},body:'REBOOT'});show('#status','Reboot accepted; reconnect after restart.')}catch(error){show('#status','Reboot failed: '+error.message)}};
-$('#wifiStatus').onclick=async()=>{try{showJson('#wifiStatusOut',await request('/api/wifi/status'))}catch(error){showError('#wifiStatusOut',error)}};
-$('#wifiScan').onclick=async()=>{try{showJson('#wifiScanOut',await withoutPolling(()=>request('/api/wifi/scan',{timeoutMs:25000})))}catch(error){showError('#wifiScanOut',error)}};
-$('#wifiForm').onsubmit=async event=>{event.preventDefault();if(!confirm('Connect using these credentials? Confirm action: CONNECT'))return;const payload=JSON.stringify({ssid:$('#ssidInput').value,password:$('#passwordInput').value,mode:'apsta',timeout_ms:10000,confirm:'CONNECT'});if(new TextEncoder().encode(payload).length>256){show('#wifiConnectOut','Request exceeds the 256-byte API body limit.');return}try{showJson('#wifiConnectOut',await withoutPolling(()=>request('/api/wifi/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:payload,timeoutMs:15000})));$('#passwordInput').value=''}catch(error){showError('#wifiConnectOut',error)}};
-$('#wifiClear').onclick=async()=>{if(!confirm('Forget saved STA credentials?'))return;try{showJson('#wifiConnectOut',await request('/api/wifi/clear',{method:'POST',headers:{'Content-Type':'text/plain'},body:'CLEAR'}))}catch(error){showError('#wifiConnectOut',error)}};
-$('#termForm').onsubmit=async event=>{event.preventDefault();const command=$('#termInput').value;if(!command)return;$('#termInput').value='';try{const result=await request('/api/term',{method:'POST',headers:{'Content-Type':'text/plain'},body:command});$('#termOut').textContent+='\n> '+command+'\n'+(result.output||JSON.stringify(result));$('#termOut').scrollTop=$('#termOut').scrollHeight}catch(error){$('#termOut').textContent+='\n'+error.message}};
-$('#termHistory').onclick=async()=>{try{showJson('#termHistoryOut',await request('/api/term/history'))}catch(error){showError('#termHistoryOut',error)}};
-$('#deviceRefresh').onclick=async()=>{try{showJson('#deviceOut',await request('/api/device'))}catch(error){showError('#deviceOut',error)}};
-$('#btRefresh').onclick=async()=>{try{showJson('#btOut',await request('/api/bt/status'))}catch(error){showError('#btOut',error)}};
-let pollTimer=null;
-function startPolling(){if(pollTimer===null)pollTimer=setInterval(refresh,3000)}
-function stopPolling(){if(pollTimer!==null){clearInterval(pollTimer);pollTimer=null}}
-document.addEventListener('visibilitychange',()=>{if(document.hidden){stopPolling()}else{refresh();startPolling()}});
-refresh();refreshSecurityStatus();startPolling();
+
+function signalBars(rssi) {
+  const bars = document.createElement("span");
+  bars.className = "bars";
+  bars.setAttribute("aria-hidden", "true");
+  const level = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
+  for (let i = 0; i < 4; i++) {
+    const bar = document.createElement("i");
+    bar.style.height = 5 + i * 3 + "px";
+    if (i < level) bar.className = "on";
+    bars.appendChild(bar);
+  }
+  return bars;
+}
+
+function renderScan() {
+  const box = $("scan-results");
+  box.innerHTML = "";
+  if (!state.scan.length) {
+    box.innerHTML = '<div class="empty">Tidak ada jaringan terbaca. Coba pindai lagi.</div>';
+    return;
+  }
+  state.scan.forEach((net) => {
+    const row = document.createElement("div");
+    row.className = "net";
+    row.appendChild(signalBars(net.signal_strength));
+    const info = document.createElement("div");
+    info.style.flex = "1";
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = (net.secure ? "🔒 " : "") + net.ssid;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `kanal ${net.channel} · ${net.signal_strength} dBm · ${net.auth_method}`;
+    info.append(name, meta);
+    row.appendChild(info);
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = "btn sm";
+    use.textContent = "Pakai";
+    use.addEventListener("click", () => {
+      $("connect-ssid").value = net.ssid;
+      $("connect-password").value = "";
+      $("connect-password").focus();
+      $("connect-form").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    row.appendChild(use);
+    box.appendChild(row);
+  });
+}
+
+async function doScan(button) {
+  button.disabled = true;
+  const original = button.innerHTML;
+  button.innerHTML = '<span class="spin"></span> memindai…';
+  setText("scan-meta", "memindai…");
+  try {
+    const data = await api("/api/wifi/scan");
+    state.scan = (data.networks || []).slice().sort((a, b) => b.signal_strength - a.signal_strength);
+    setText("scan-meta", state.scan.length + " jaringan");
+    renderScan();
+    toast(state.scan.length + " jaringan ditemukan.", "ok", "Pindai selesai");
+  } catch (error) {
+    setText("scan-meta", "gagal");
+    toast(error.message, "err", "Pindai gagal");
+  } finally {
+    button.disabled = false;
+    button.innerHTML = original;
+  }
+}
+
+async function doConnect(event) {
+  event.preventDefault();
+  const ssid = $("connect-ssid").value.trim();
+  const password = $("connect-password").value;
+  if (!ssid) { toast("SSID tidak boleh kosong.", "err"); return; }
+  const button = $("btn-connect");
+  button.disabled = true;
+  button.innerHTML = '<span class="spin"></span> menghubungkan…';
+  try {
+    await api("/api/wifi/connect", { json: { confirm: "CONNECT", ssid, password } });
+    $("connect-password").value = "";
+    toast("Permintaan diterima. Hotspot bisa berpindah kanal sebentar; panel menyambung ulang sendiri.", "ok", "Menghubungkan");
+    const connected = await waitForSta(48);
+    if (connected) toast(`Tersambung ke ${ssid}. Hotspot tetap menyala.`, "ok", "Wi-Fi");
+    else toast("Belum tersambung dalam 45 detik. Cek kata sandi atau sinyal, lalu coba lagi.", "err", "Koneksi gagal");
+  } catch (error) {
+    toast(error.message, "err", "Koneksi gagal");
+    await refreshWifi();
+  } finally {
+    button.disabled = false;
+    button.textContent = "Hubungkan & simpan";
+  }
+}
+
+// The device answers the connect request *before* the radio may have to move
+// channels, so the outcome is polled instead of awaited. Fetch errors are
+// expected while the phone re-associates and are not shown as failures.
+async function waitForSta(maxSeconds) {
+  const deadline = Date.now() + maxSeconds * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    let status = null;
+    try { status = await api("/api/wifi/status"); } catch (error) { continue; }
+    renderWifi(status);
+    if (status.sta_connected) return true;
+    if (status.connecting === false) return false;
+  }
+  return false;
+}
+
+async function doForget() {
+  if (!confirm("Hapus kredensial Wi-Fi tersimpan dari NVS?")) return;
+  try {
+    await api("/api/wifi/clear", { method: "POST", body: "CLEAR", headers: { "Content-Type": "text/plain" } });
+    toast("Kredensial tersimpan dihapus.", "ok", "Wi-Fi");
+    await refreshWifi();
+  } catch (error) { toast(error.message, "err", "Gagal menghapus"); }
+}
+
+async function doDisconnect() {
+  try {
+    await api("/api/wifi/disconnect", { method: "POST" });
+    toast("Koneksi STA diputus, hotspot tetap aktif.", "ok", "Wi-Fi");
+    await refreshWifi();
+  } catch (error) { toast(error.message, "err", "Gagal memutus"); }
+}
+
+/* ---------- terminal ---------- */
+function termPrint(text, cls) {
+  const out = $("term-out");
+  const span = document.createElement("span");
+  if (cls) span.className = cls;
+  span.textContent = text.endsWith("\n") ? text : text + "\n";
+  out.appendChild(span);
+  out.scrollTop = out.scrollHeight;
+}
+
+async function runCommand(command) {
+  const line = command.trim();
+  if (!line) return;
+  if (line === "clear" || line === "cls") { $("term-out").textContent = ""; return; }
+  termPrint("rustos@esp32:~$ " + line, "cmd");
+  if (state.hist[state.hist.length - 1] !== line) state.hist.push(line);
+  state.histIndex = state.hist.length;
+  try {
+    const data = await api("/api/term", {
+      method: "POST",
+      body: line,
+      headers: { "Content-Type": "text/plain" },
+    });
+    termPrint(data.output || "(tanpa keluaran)");
+  } catch (error) {
+    termPrint("ERR " + error.message, "err");
+  }
+}
+
+const PALETTE = [
+  { cmd: "help", label: "help" },
+  { cmd: "status", label: "status" },
+  { cmd: "heap", label: "heap" },
+  { cmd: "wifi", label: "wifi" },
+  { cmd: "netif", label: "netif" },
+  { cmd: "gpio", label: "gpio" },
+  { cmd: "bt", label: "bt", needs: "ble" },
+  { cmd: "events", label: "events" },
+];
+
+function buildPalette() {
+  const box = $("palette");
+  box.innerHTML = "";
+  PALETTE.forEach((item) => {
+    if (item.needs && !state.features.includes(item.needs)) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn sm";
+    button.textContent = item.label;
+    button.addEventListener("click", () => {
+      runCommand(item.cmd);
+      $("term-input").focus();
+    });
+    box.appendChild(button);
+  });
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "btn sm";
+  clear.textContent = "bersihkan";
+  clear.addEventListener("click", () => { $("term-out").textContent = ""; $("term-input").focus(); });
+  box.appendChild(clear);
+  const reboot = document.createElement("button");
+  reboot.type = "button";
+  reboot.className = "btn sm danger";
+  reboot.textContent = "reboot";
+  reboot.addEventListener("click", openRebootDialog);
+  box.appendChild(reboot);
+}
+
+async function loadHistory() {
+  try {
+    const data = await api("/api/term/history");
+    const items = data.history || [];
+    if (!items.length) {
+      termPrint("RustOS console. Ketik help atau tekan tombol di atas.");
+      return;
+    }
+    termPrint("riwayat perintah terakhir:");
+    items.forEach((line) => termPrint("  " + line));
+    termPrint("");
+  } catch (error) {
+    termPrint("info: riwayat tidak tersedia (" + error.message + ")");
+  }
+}
+
+/* ---------- bluetooth ---------- */
+async function refreshBt() {
+  try {
+    const data = await api("/api/bt/status");
+    setText("bt-reason", data.reason || "status tidak diketahui");
+    setText("bt-host", data.host_linked ? "tertaut" : "belum ditautkan");
+    setText("bt-heap", fmtBytes(data.free_heap_bytes));
+    setText("bt-min", fmtBytes(data.minimum_start_heap_bytes));
+    setText("bt-req", data.requested_on ? "nyala" : "mati");
+    setText("bt-label", "mati");
+    $("bt-toggle").checked = false;
+    $("bt-toggle").setAttribute("aria-checked", "false");
+  } catch (error) {
+    setText("bt-reason", "status BT tidak terbaca: " + error.message);
+  }
+}
+
+async function toggleBt(event) {
+  const enabled = event.target.checked;
+  event.target.disabled = true;
+  setText("bt-label", enabled ? "menyalakan…" : "mematikan…");
+  try {
+    const data = await api("/api/bt/power", { json: { enabled } });
+    if (enabled) {
+      event.target.checked = true;
+      setText("bt-label", "nyala");
+      toast("Radio Bluetooth aktif.", "ok", "Bluetooth");
+    } else {
+      setText("bt-label", "mati");
+      toast("Radio Bluetooth mati.", "ok", "Bluetooth");
+    }
+    setText("bt-reason", data.reason || "");
+  } catch (error) {
+    event.target.checked = false;
+    setText("bt-label", "mati");
+    setText("bt-reason", error.message);
+    toast(error.message, "err", "Bluetooth belum bisa dinyalakan");
+  } finally {
+    event.target.disabled = false;
+    event.target.setAttribute("aria-checked", String(event.target.checked));
+  }
+}
+
+/* ---------- events ---------- */
+async function refreshEvents() {
+  try {
+    const data = await api("/api/events");
+    const box = $("log-list");
+    box.innerHTML = "";
+    const events = data.events || [];
+    if (!events.length) {
+      box.innerHTML = '<div class="empty">Belum ada kejadian tercatat sejak boot.</div>';
+      return;
+    }
+    events.slice().reverse().forEach((raw) => {
+      const row = document.createElement("div");
+      row.className = "ev";
+      const match = /^\[(\d+)ms\]\s+(\S+)\s+(.*)$/.exec(raw);
+      const tag = match ? match[2] : "log";
+      row.dataset.tag = tag;
+      const time = document.createElement("time");
+      time.textContent = match ? fmtUptime(Math.floor(Number(match[1]) / 1000)) : "–";
+      const chip = document.createElement("span");
+      chip.className = "tag";
+      chip.textContent = tag;
+      const msg = document.createElement("span");
+      msg.className = "msg";
+      msg.textContent = match ? match[3] : raw;
+      row.append(time, chip, msg);
+      box.appendChild(row);
+    });
+  } catch (error) { /* handled by api() */ }
+}
+
+// Menyalin log ke file teks supaya bisa dilampirkan saat melaporkan masalah
+// tanpa perlu monitor serial.
+async function downloadLog() {
+  try {
+    const data = await api("/api/events");
+    const lines = (data.events || []).map((line) => line).join("\n");
+    const blob = new Blob([`RustOS events (${new Date().toISOString()})\n${lines}\n`], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "rustos-events.txt";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast("Log diunduh sebagai rustos-events.txt.", "ok", "Log");
+  } catch (error) {
+    toast(error.message, "err", "Gagal mengunduh log");
+  }
+}
+
+/* ---------- device probe ---------- */
+async function loadDevice() {
+  try {
+    const data = await api("/api/device");
+    setText("device-out", JSON.stringify(data, null, 2));
+  } catch (error) {
+    setText("device-out", "gagal: " + error.message);
+  }
+}
+
+/* ---------- reboot ---------- */
+function openRebootDialog() {
+  $("reboot-confirm").value = "";
+  $("reboot-go").disabled = true;
+  $("reboot-dialog").showModal();
+  $("reboot-confirm").focus();
+}
+
+async function confirmReboot() {
+  if ($("reboot-confirm").value.trim().toUpperCase() !== "REBOOT") return;
+  $("reboot-dialog").close();
+  try {
+    await api("/api/reboot", { method: "POST", body: "REBOOT", headers: { "Content-Type": "text/plain" } });
+    online(false);
+    toast("Perangkat reboot. Hubungkan ulang ke hotspot lalu masuk lagi.", "ok", "Reboot");
+    setTimeout(showLogin, 4000);
+  } catch (error) {
+    toast(error.message, "err", "Reboot gagal");
+  }
+}
+
+/* ---------- polling ---------- */
+function startPolling() {
+  stopPolling();
+  state.timers.push(setInterval(() => { if (!document.hidden) refreshStats(); }, 4000));
+  state.timers.push(setInterval(() => { if (!document.hidden) refreshWifi(); }, 7000));
+  state.timers.push(setInterval(() => {
+    if (document.hidden) return;
+    if (state.tab === "log" && $("log-auto").checked) refreshEvents();
+  }, 5000));
+  state.timers.push(setInterval(() => {
+    if (!document.hidden && state.sessionExpires) refreshSessionChip();
+  }, 15000));
+}
+
+function stopPolling() {
+  state.timers.forEach(clearInterval);
+  state.timers = [];
+}
+
+async function enterApp() {
+  state.features = [];
+  $("foot-owner").textContent = $("login-owner").value.trim() || "Hertod";
+  await refreshStats();
+  // The login route may not have been used (a reload restores the cookie); the
+  // feature list and session window come from the authenticated stats call.
+  if (!state.sessionExpires) state.sessionExpires = Date.now() + 30 * 60 * 1000;
+  if (!state.featuresKey) { buildTabs(); buildPalette(); }
+  selectTab(state.tab || "overview");
+  await refreshWifi();
+  await loadHistory();
+  await refreshEvents();
+  startPolling();
+  $("term-input").focus();
+}
+
+/* ---------- wiring ---------- */
+function wire() {
+  $("login-form").addEventListener("submit", doLogin);
+  $("btn-logout").addEventListener("click", doLogout);
+  $("btn-refresh-all").addEventListener("click", async () => { await refreshStats(); await refreshWifi(); toast("Data disegarkan.", "ok"); });
+  $("btn-wifi-tab").addEventListener("click", () => selectTab("wifi"));
+  $("btn-reboot").addEventListener("click", openRebootDialog);
+  $("reboot-confirm").addEventListener("input", (event) => {
+    $("reboot-go").disabled = event.target.value.trim().toUpperCase() !== "REBOOT";
+  });
+  $("reboot-cancel").addEventListener("click", () => $("reboot-dialog").close());
+  $("reboot-go").addEventListener("click", confirmReboot);
+  $("btn-scan").addEventListener("click", (event) => doScan(event.currentTarget));
+  $("connect-form").addEventListener("submit", doConnect);
+  $("btn-disconnect").addEventListener("click", doDisconnect);
+  $("btn-forget").addEventListener("click", doForget);
+  $("show-pass").addEventListener("change", (event) => {
+    $("connect-password").type = event.target.checked ? "text" : "password";
+  });
+  $("term-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = $("term-input");
+    const command = input.value;
+    input.value = "";
+    runCommand(command);
+  });
+  $("term-input").addEventListener("keydown", (event) => {
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (state.histIndex > 0) {
+        state.histIndex -= 1;
+        $("term-input").value = state.hist[state.histIndex] || "";
+      }
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (state.histIndex < state.hist.length - 1) {
+        state.histIndex += 1;
+        $("term-input").value = state.hist[state.histIndex] || "";
+      } else {
+        state.histIndex = state.hist.length;
+        $("term-input").value = "";
+      }
+    } else if (event.key.toLowerCase() === "l" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      $("term-out").textContent = "";
+    }
+  });
+  $("btn-term-clear").addEventListener("click", () => { $("term-out").textContent = ""; });
+  $("bt-toggle").addEventListener("change", toggleBt);
+  $("log-auto").addEventListener("change", (event) => { if (event.target.checked) refreshEvents(); });
+  $("btn-log-refresh").addEventListener("click", refreshEvents);
+  $("btn-log-download").addEventListener("click", downloadLog);
+  $("btn-device").addEventListener("click", loadDevice);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !$("view-app").classList.contains("hidden")) {
+      refreshStats(); refreshWifi();
+      if (state.tab === "log") refreshEvents();
+    }
+  });
+}
+
+async function boot() {
+  wire();
+  let status = null;
+  try { status = await api("/api/auth/status"); } catch (error) { /* offline: still show the form */ }
+  renderAuthBadges(status);
+  if (status && status.session_ready) {
+    $("view-login").classList.add("hidden");
+    $("view-app").classList.remove("hidden");
+    state.sessionExpires = Date.now() + (status.session_expires_in_s || 0) * 1000;
+    await enterApp();
+    return;
+  }
+  showLogin();
+}
+
+boot();
 </script>
 </body>
 </html>

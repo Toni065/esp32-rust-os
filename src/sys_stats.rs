@@ -111,7 +111,7 @@ pub fn json() -> String {
     let minutes = (uptime / 60) % 60;
     let hours = uptime / 3600;
     format!(
-        "{{\"device\":\"ESP32-RustOS\",\"uptime_seconds\":{},\"uptime_s\":{},\"uptime\":\"{:02}:{:02}:{:02}\",\"free_heap_bytes\":{},\"free_heap\":{},\"min_free_heap_bytes\":{},\"ap_clients\":{},\"cores\":{},\"chip_revision\":null,\"wifi_mode\":\"{}\",\"ap_ssid\":\"{}\",\"ap_ip\":\"{}\",\"features\":{}}}",
-        uptime, uptime, hours, minutes, seconds, free_heap(), free_heap(), minimum, connected_clients(), core_count, wifi_mode(), crate::config::AP_SSID, crate::config::AP_IPV4, crate::config::features_json()
+        "{{\"device\":\"ESP32-RustOS\",\"uptime_seconds\":{},\"uptime_s\":{},\"uptime\":\"{:02}:{:02}:{:02}\",\"free_heap_bytes\":{},\"free_heap\":{},\"min_free_heap_bytes\":{},\"ap_clients\":{},\"cores\":{},\"chip_revision\":null,\"wifi_mode\":\"{}\",\"ap_ssid\":\"{}\",\"ap_ip\":\"{}\",\"ap_channel\":{},\"owner\":\"{}\",\"features\":{}}}",
+        uptime, uptime, hours, minutes, seconds, free_heap(), free_heap(), minimum, connected_clients(), core_count, wifi_mode(), crate::config::AP_SSID, crate::config::AP_IPV4, crate::config::AP_CHANNEL, crate::protocol::escape_json(crate::config::OWNER), crate::config::features_json()
     )
 }
