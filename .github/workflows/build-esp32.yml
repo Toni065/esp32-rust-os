@@ -468,6 +468,19 @@ jobs:
       # Actions job logs are not retrievable from this runner (the results
       # receiver drops the request), so a failed compile would be undebuggable.
       # This keeps the compiler output itself as an artifact instead.
+      # Artifact blobs and job logs are both unreachable from the automation that
+      # reads this run, so the compiler diagnostics are also emitted as check
+      # annotations, which the Checks API does return.
+      - name: Report compiler errors as annotations
+        if: failure()
+        shell: bash
+        run: |
+          [ -f build-log.txt ] || exit 0
+          grep -n -m 10 -E '^(error(\[E[0-9]+\])?:|error: could not compile)' build-log.txt | while IFS=: read -r line _rest; do
+            detail=$(sed -n "${line},$((line + 6))p" build-log.txt | tr '\n' '~' | cut -c1-900)
+            echo "::error title=rustc::${detail}"
+          done
+
       - name: Upload compiler log when the build fails
         if: failure()
         uses: actions/upload-artifact@v4
